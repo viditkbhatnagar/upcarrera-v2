@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { apiGet } from "@/lib/api";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiGet, apiPatch, apiPost, apiPut, ApiError } from "@/lib/api";
 import {
   Download,
   Plus,
@@ -116,6 +116,14 @@ interface Role {
   modifiedBy: string;
   permissions: PermissionMatrix;
   isSystem: boolean;
+  /** The legacy Super Admin (user_role.id === 1). It bypasses every permission
+   *  check on the server, so its permission set is intentionally not editable. */
+  isSuperAdmin: boolean;
+  /** Numeric user_role.id — what the write endpoints (PATCH /roles/:id,
+   *  PUT /role-permissions) key on. */
+  id: number;
+  /** Permission ids currently granted to this role (from /role-permissions). */
+  permissionIds: number[];
 }
 
 function emptyMatrix(): PermissionMatrix {
@@ -125,20 +133,11 @@ function emptyMatrix(): PermissionMatrix {
   }, {} as PermissionMatrix);
 }
 
-function fullMatrix(): PermissionMatrix {
-  return MODULES.reduce((acc, m) => {
-    acc[m] = MODULE_PERMS[m].reduce((p, k) => {
-      p[k] = true;
-      return p;
-    }, {} as Partial<Record<PermissionKey, boolean>>);
-    return acc;
-  }, {} as PermissionMatrix);
-}
-
 // NOTE: the former SEED_ROLES mock array + its view-only/limited matrix helpers
-// were removed — this screen now hydrates roles from the live API (see the
-// "Live API wiring" block below). `emptyMatrix()`/`fullMatrix()` are retained
-// because the Create/Edit role editor still uses them for Clear All / Select All.
+// were removed — this screen now hydrates roles from the live API. `emptyMatrix()`
+// is retained because matrixFromSlugs() builds the read-only display grid from it.
+// The editor no longer uses a lossy grid: it edits the REAL permission catalog and
+// persists via PUT /role-permissions (see RoleEditor).
 
 const ACCESS_STYLES: Record<AccessLevel, string> = {
   "Full Access": "bg-emerald-500/10 text-emerald-700 ring-emerald-500/20",
@@ -325,15 +324,20 @@ function mapApiRole(
   role: ApiRole,
   permsByRole: Map<number, string[]>,
   usersByRole: Map<number, number>,
+  permIdsByRole: Map<number, number[]>,
 ): Role {
   const slugs = permsByRole.get(role.id) ?? [];
   const matrix = matrixFromSlugs(slugs);
   const system = isSystemRole(role);
+  const superAdmin = role.id === 1;
   return {
+    id: role.id,
     code: `ROLE-${String(role.id).padStart(4, "0")}`,
     name: role.title && role.title.trim() !== "" ? role.title : EMPTY,
     description: EMPTY,
-    accessLevel: accessLevelFromMatrix(matrix),
+    // Super Admin bypasses every permission check server-side, so it has full
+    // access regardless of how few explicit permission rows it holds.
+    accessLevel: superAdmin ? "Full Access" : accessLevelFromMatrix(matrix),
     assignedUsers: usersByRole.get(role.id) ?? 0,
     status: system ? "System Role" : "Active",
     lastUpdated: role.updated_at ?? role.created_at ?? "",
@@ -342,7 +346,26 @@ function mapApiRole(
     modifiedBy: EMPTY,
     permissions: matrix,
     isSystem: system,
+    isSuperAdmin: superAdmin,
+    permissionIds: permIdsByRole.get(role.id) ?? [],
   };
+}
+
+// ---- Real permission catalog (for the editable, faithful permission editor) ----
+// The editor works with ACTUAL permission ids (not the lossy 9x6 display grid),
+// so what's saved via PUT /role-permissions round-trips exactly.
+
+/** Friendly group heading for a permission, from its "resource/action" slug. */
+function permGroup(slug: string | null): string {
+  const resource = String(slug ?? "").toLowerCase().split("/")[0];
+  return RESOURCE_TO_MODULE[resource] ?? (resource ? `Other · ${resource}` : "Other");
+}
+
+/** A readable label for a single permission (its title, else the action slug). */
+function permLabel(p: ApiPermission): string {
+  if (p.title && p.title.trim() !== "") return p.title;
+  const action = String(p.slug ?? "").split("/")[1] ?? "";
+  return action ? action.charAt(0).toUpperCase() + action.slice(1) : (p.slug ?? `#${p.id}`);
 }
 
 // ============ Page ============
@@ -364,6 +387,18 @@ function RolesPage() {
     queryKey: ["users", "for-role-counts"],
     queryFn: () => apiGet<UsersListResponse>("/users", { page: 1, limit: 1000 }),
   });
+  // Full permission catalog — drives the editable, faithful permission editor.
+  const permissionsQuery = useQuery({
+    queryKey: ["permissions", "all"],
+    queryFn: () => apiGet<ApiPermission[]>("/permissions"),
+  });
+  const allPermissions = useMemo(() => permissionsQuery.data ?? [], [permissionsQuery.data]);
+  const queryClient = useQueryClient();
+  const refetchRoles = () => {
+    void queryClient.invalidateQueries({ queryKey: ["roles", "list"] });
+    void queryClient.invalidateQueries({ queryKey: ["role-permissions", "all"] });
+    void queryClient.invalidateQueries({ queryKey: ["users", "for-role-counts"] });
+  };
 
   const isLoading = rolesQuery.isLoading;
   const isError = rolesQuery.isError;
@@ -383,6 +418,19 @@ function RolesPage() {
     return m;
   }, [rolePermsQuery.data]);
 
+  // role_id -> [permission ids], from the live /role-permissions links. Used by
+  // the editor to pre-check the role's current grants and to copy on Duplicate.
+  const permIdsByRole = useMemo(() => {
+    const m = new Map<number, number[]>();
+    for (const link of rolePermsQuery.data ?? []) {
+      if (link.role_id == null || link.permission_id == null) continue;
+      const list = m.get(link.role_id) ?? [];
+      list.push(link.permission_id);
+      m.set(link.role_id, list);
+    }
+    return m;
+  }, [rolePermsQuery.data]);
+
   // role_id -> assigned user count, from the live /users page.
   const usersByRole = useMemo(() => {
     const m = new Map<number, number>();
@@ -395,8 +443,8 @@ function RolesPage() {
 
   // Mapped, render-ready rows. Recomputed whenever any of the three resolve.
   const liveRoles = useMemo(
-    () => (rolesQuery.data ?? []).map((r) => mapApiRole(r, permsByRole, usersByRole)),
-    [rolesQuery.data, permsByRole, usersByRole],
+    () => (rolesQuery.data ?? []).map((r) => mapApiRole(r, permsByRole, usersByRole, permIdsByRole)),
+    [rolesQuery.data, permsByRole, usersByRole, permIdsByRole],
   );
 
   // Local working copy so the in-page editor / duplicate / status toggle keep
@@ -763,9 +811,9 @@ function RolesPage() {
                         <IconBtn icon={Eye} label="View" onClick={() => setViewRole(r)} />
                         <IconBtn
                           icon={Pencil}
-                          label="Edit"
+                          label={r.isSuperAdmin ? "Super Admin has full access" : "Edit"}
                           onClick={() => setEditRole(r)}
-                          disabled={r.isSystem}
+                          disabled={r.isSuperAdmin}
                         />
                         <IconBtn icon={Copy} label="Duplicate" onClick={() => setDupRole(r)} />
                         <IconBtn
@@ -820,26 +868,25 @@ function RolesPage() {
       <RoleEditor
         open={openCreate || editRole !== null}
         existing={editRole}
-        roles={roles}
+        allPermissions={allPermissions}
         onClose={() => {
           setOpenCreate(false);
           setEditRole(null);
         }}
-        onSave={(role) => {
-          handleSaveRole(role);
+        onSaved={() => {
           setOpenCreate(false);
           setEditRole(null);
+          refetchRoles();
         }}
       />
 
       {/* Duplicate */}
       <DuplicateDialog
         role={dupRole}
-        existingCodes={roles.map((r) => r.code)}
         onClose={() => setDupRole(null)}
-        onSave={(role) => {
-          handleSaveRole(role);
+        onSaved={() => {
           setDupRole(null);
+          refetchRoles();
         }}
       />
 
@@ -1055,83 +1102,103 @@ function PermissionMatrixGrid({
 function RoleEditor({
   open,
   existing,
-  roles,
+  allPermissions,
   onClose,
-  onSave,
+  onSaved,
 }: {
   open: boolean;
   existing: Role | null;
-  roles: Role[];
+  allPermissions: ApiPermission[];
   onClose: () => void;
-  onSave: (r: Role) => void;
+  onSaved: () => void;
 }) {
   const [step, setStep] = useState(1);
   const [name, setName] = useState("");
-  const [code, setCode] = useState("");
-  const [description, setDescription] = useState("");
-  const [accessLevel, setAccessLevel] = useState<AccessLevel>("Limited Access");
-  const [status, setStatus] = useState<RoleStatus>("Active");
-  const [matrix, setMatrix] = useState<PermissionMatrix>(emptyMatrix());
-  const [copyFrom, setCopyFrom] = useState<string>("");
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [search, setSearch] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  // Reset when opened
+  // Reset when opened: name from the role's title, selection from its real grants.
   useEffect(() => {
     if (open) {
       setStep(1);
-      if (existing) {
-        setName(existing.name);
-        setCode(existing.code);
-        setDescription(existing.description);
-        setAccessLevel(existing.accessLevel);
-        setStatus(existing.status === "System Role" ? "Active" : existing.status);
-        setMatrix(existing.permissions);
-      } else {
-        setName("");
-        setCode(`ROLE-${String(roles.length + 1).padStart(4, "0")}`);
-        setDescription("");
-        setAccessLevel("Limited Access");
-        setStatus("Active");
-        setMatrix(emptyMatrix());
-      }
-      setCopyFrom("");
+      setSearch("");
+      setError(null);
+      setBusy(false);
+      setName(existing ? (existing.name === EMPTY ? "" : existing.name) : "");
+      setSelected(new Set(existing?.permissionIds ?? []));
     }
-  }, [open, existing, roles.length]);
+  }, [open, existing]);
+
+  // Group the real permission catalog by friendly module for a readable editor.
+  const groups = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const map = new Map<string, ApiPermission[]>();
+    for (const p of allPermissions) {
+      if (q && !`${p.title ?? ""} ${p.slug ?? ""}`.toLowerCase().includes(q)) continue;
+      const g = permGroup(p.slug);
+      const list = map.get(g) ?? [];
+      list.push(p);
+      map.set(g, list);
+    }
+    return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  }, [allPermissions, search]);
 
   if (!open) return null;
 
-  const autoGenCode = () => {
-    setCode(`ROLE-${String(roles.length + 1).padStart(4, "0")}`);
-  };
+  const toggle = (id: number, on: boolean) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  const setGroupAll = (perms: ApiPermission[], on: boolean) =>
+    setSelected((prev) => {
+      const next = new Set(prev);
+      for (const p of perms) {
+        if (on) next.add(p.id);
+        else next.delete(p.id);
+      }
+      return next;
+    });
+  const selectAll = () => setSelected(new Set(allPermissions.map((p) => p.id)));
+  const clearAll = () => setSelected(new Set());
 
-  const selectAll = () => setMatrix(fullMatrix());
-  const clearAll = () => setMatrix(emptyMatrix());
-  const copyFromRole = (roleCode: string) => {
-    setCopyFrom(roleCode);
-    const r = roles.find((x) => x.code === roleCode);
-    if (r) setMatrix(JSON.parse(JSON.stringify(r.permissions)));
-  };
+  const canSave = name.trim().length > 0;
 
-  const canSave = name.trim().length > 0 && code.trim().length > 0;
-
-  const submit = () => {
-    if (!canSave) return;
-    const base = existing ?? {
-      assignedUsers: 0,
-      createdAt: new Date().toISOString().slice(0, 10),
-      createdBy: "Aditi Khanna",
-      isSystem: false,
-    };
-    onSave({
-      ...base,
-      code,
-      name,
-      description,
-      accessLevel,
-      status,
-      lastUpdated: new Date().toISOString(),
-      modifiedBy: "Aditi Khanna",
-      permissions: matrix,
-    } as Role);
+  const submit = async () => {
+    setError(null);
+    if (!canSave) {
+      setError("Enter a role name.");
+      setStep(1);
+      return;
+    }
+    if (selected.size === 0) {
+      setError("Select at least one permission for this role.");
+      setStep(2);
+      return;
+    }
+    setBusy(true);
+    try {
+      let roleId = existing?.id;
+      if (existing) {
+        if (name.trim() !== existing.name) {
+          await apiPatch(`/roles/${existing.id}`, { title: name.trim() });
+        }
+      } else {
+        const created = await apiPost<{ id: number }>("/roles", { title: name.trim() });
+        roleId = created?.id;
+      }
+      if (!roleId) throw new Error("The role could not be saved.");
+      await apiPut("/role-permissions", { role_id: roleId, permission_ids: [...selected] });
+      onSaved();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't save the role. Please try again.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -1160,14 +1227,19 @@ function RoleEditor({
         <div className="flex items-center gap-3 border-b border-border px-6 py-3">
           <StepPill n={1} label="Role Details" active={step === 1} onClick={() => setStep(1)} />
           <ChevronRightIcon className="h-4 w-4 text-muted-foreground" />
-          <StepPill n={2} label="Module Permissions" active={step === 2} onClick={() => setStep(2)} />
+          <StepPill
+            n={2}
+            label={selected.size ? `Permissions (${selected.size})` : "Permissions"}
+            active={step === 2}
+            onClick={() => setStep(2)}
+          />
         </div>
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-6 scrollbar-thin">
           {step === 1 ? (
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="sm:col-span-2">
+            <div className="grid grid-cols-1 gap-4">
+              <div>
                 <Label className="text-xs font-semibold text-muted-foreground">
                   Role Name <span className="text-rose-500">*</span>
                 </Label>
@@ -1175,68 +1247,22 @@ function RoleEditor({
                   className="mt-1.5"
                   placeholder="e.g. Finance Executive"
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => setName(e.target.value.slice(0, 50))}
                 />
-              </div>
-              <div>
-                <Label className="text-xs font-semibold text-muted-foreground">Role Code</Label>
-                <div className="mt-1.5 flex items-center gap-2">
-                  <Input
-                    className="font-mono"
-                    placeholder="ROLE-0000"
-                    value={code}
-                    onChange={(e) => setCode(e.target.value)}
-                  />
-                  <button
-                    onClick={autoGenCode}
-                    type="button"
-                    className="inline-flex h-9 items-center gap-1.5 rounded-md border border-border bg-surface px-3 text-xs font-semibold text-foreground hover:bg-muted whitespace-nowrap"
-                  >
-                    <Sparkles className="h-3.5 w-3.5" /> Auto
-                  </button>
-                </div>
-              </div>
-              <div>
-                <Label className="text-xs font-semibold text-muted-foreground">Access Level</Label>
-                <Select value={accessLevel} onValueChange={(v) => setAccessLevel(v as AccessLevel)}>
-                  <SelectTrigger className="mt-1.5">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="Full Access">Full Access</SelectItem>
-                    <SelectItem value="Limited Access">Limited Access</SelectItem>
-                    <SelectItem value="View Only">View Only</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="sm:col-span-2">
-                <Label className="text-xs font-semibold text-muted-foreground">Description</Label>
-                <textarea
-                  className="mt-1.5 w-full rounded-md border border-input bg-background px-3 py-2 text-sm shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
-                  rows={3}
-                  placeholder="Short explanation of this role's purpose"
-                  value={description}
-                  onChange={(e) => setDescription(e.target.value)}
-                />
-              </div>
-              <div>
-                <Label className="text-xs font-semibold text-muted-foreground">Status</Label>
-                <div className="mt-2 flex items-center gap-3">
-                  <Switch
-                    checked={status === "Active"}
-                    onCheckedChange={(v) => setStatus(v ? "Active" : "Inactive")}
-                  />
-                  <span className="text-sm font-medium text-foreground">{status}</span>
-                </div>
+                <p className="mt-1.5 text-xs text-muted-foreground">
+                  Access level is derived automatically from the permissions you grant in the next
+                  step.
+                </p>
               </div>
             </div>
           ) : (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <h3 className="text-sm font-semibold text-foreground">Module Permissions</h3>
+                  <h3 className="text-sm font-semibold text-foreground">Permissions</h3>
                   <p className="text-xs text-muted-foreground">
-                    Configure granular access for every module in a single matrix.
+                    Tick exactly what this role may do — this is saved as the role's real permission
+                    set.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1252,38 +1278,89 @@ function RoleEditor({
                   >
                     <Square className="h-3.5 w-3.5" /> Clear All
                   </button>
-                  <Select value={copyFrom} onValueChange={copyFromRole}>
-                    <SelectTrigger className="h-8 w-[200px] text-xs">
-                      <SelectValue placeholder="Copy from existing role" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {roles.map((r) => (
-                        <SelectItem key={r.code} value={r.code}>
-                          {r.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
                 </div>
               </div>
-              <PermissionMatrixGrid matrix={matrix} onChange={setMatrix} />
+              <FilterInput
+                icon={Search}
+                placeholder="Search permissions"
+                value={search}
+                onChange={setSearch}
+              />
+              {allPermissions.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-border py-12 text-center text-sm text-muted-foreground">
+                  No permissions found in the catalog.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {groups.map(([group, perms]) => {
+                    const allOn = perms.every((p) => selected.has(p.id));
+                    const onCount = perms.filter((p) => selected.has(p.id)).length;
+                    return (
+                      <div key={group} className="overflow-hidden rounded-xl border border-border">
+                        <div className="flex items-center justify-between gap-2 bg-muted/50 px-4 py-2.5">
+                          <div className="text-sm font-semibold text-foreground">
+                            {group}
+                            <span className="ml-2 text-xs font-normal text-muted-foreground">
+                              {onCount}/{perms.length}
+                            </span>
+                          </div>
+                          <button
+                            onClick={() => setGroupAll(perms, !allOn)}
+                            className="text-xs font-semibold text-primary hover:underline"
+                          >
+                            {allOn ? "Clear" : "Select all"}
+                          </button>
+                        </div>
+                        <div className="grid grid-cols-1 gap-x-6 gap-y-1 p-3 sm:grid-cols-2 lg:grid-cols-3">
+                          {perms.map((p) => (
+                            <label
+                              key={p.id}
+                              className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-muted/50"
+                            >
+                              <Switch
+                                checked={selected.has(p.id)}
+                                onCheckedChange={(v) => toggle(p.id, v)}
+                              />
+                              <span className="min-w-0">
+                                <span className="block truncate text-sm text-foreground">
+                                  {permLabel(p)}
+                                </span>
+                                {p.slug && (
+                                  <span className="block truncate font-mono text-[11px] text-muted-foreground">
+                                    {p.slug}
+                                  </span>
+                                )}
+                              </span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between border-t border-border px-6 py-4">
-          <button
-            onClick={onClose}
-            className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-semibold text-foreground hover:bg-muted"
-          >
-            Cancel
-          </button>
+        <div className="flex items-center justify-between gap-3 border-t border-border px-6 py-4">
+          <div className="min-w-0 flex-1">
+            {error && <p className="truncate text-sm font-medium text-rose-600">{error}</p>}
+          </div>
           <div className="flex items-center gap-2">
+            <button
+              onClick={onClose}
+              disabled={busy}
+              className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50"
+            >
+              Cancel
+            </button>
             {step === 2 && (
               <button
                 onClick={() => setStep(1)}
-                className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-semibold text-foreground hover:bg-muted"
+                disabled={busy}
+                className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50"
               >
                 Back
               </button>
@@ -1299,9 +1376,10 @@ function RoleEditor({
             ) : (
               <button
                 onClick={submit}
-                className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary-hover"
+                disabled={busy}
+                className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
               >
-                {existing ? "Save Changes" : "Create Role"}
+                {busy ? "Saving…" : existing ? "Save Changes" : "Create Role"}
               </button>
             )}
           </div>
@@ -1349,31 +1427,57 @@ function StepPill({
 
 function DuplicateDialog({
   role,
-  existingCodes,
   onClose,
-  onSave,
+  onSaved,
 }: {
   role: Role | null;
-  existingCodes: string[];
   onClose: () => void;
-  onSave: (r: Role) => void;
+  onSaved: () => void;
 }) {
   const [name, setName] = useState("");
-  const [code, setCode] = useState("");
   const [copyPerms, setCopyPerms] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (role) {
-      setName(`${role.name} (Copy)`);
-      setCode(`ROLE-${String(existingCodes.length + 1).padStart(4, "0")}`);
+      setName(`${role.name === EMPTY ? "Role" : role.name} (Copy)`.slice(0, 50));
       setCopyPerms(true);
+      setError(null);
+      setBusy(false);
     }
-  }, [role, existingCodes.length]);
+  }, [role]);
 
   if (!role) return null;
 
+  const save = async () => {
+    setError(null);
+    if (!name.trim()) {
+      setError("Enter a role name.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const created = await apiPost<{ id: number }>("/roles", { title: name.trim() });
+      if (!created?.id) throw new Error("The role could not be created.");
+      // PUT /role-permissions requires a non-empty set, so only copy when the
+      // source actually has permissions (a new role can be configured after).
+      if (copyPerms && role.permissionIds.length > 0) {
+        await apiPut("/role-permissions", {
+          role_id: created.id,
+          permission_ids: role.permissionIds,
+        });
+      }
+      onSaved();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "Couldn't duplicate the role. Please try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <Dialog open={!!role} onOpenChange={(o) => !o && onClose()}>
+    <Dialog open={!!role} onOpenChange={(o) => !o && !busy && onClose()}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Duplicate Role</DialogTitle>
@@ -1384,14 +1488,10 @@ function DuplicateDialog({
         <div className="space-y-3">
           <div>
             <Label className="text-xs font-semibold text-muted-foreground">New Role Name</Label>
-            <Input className="mt-1.5" value={name} onChange={(e) => setName(e.target.value)} />
-          </div>
-          <div>
-            <Label className="text-xs font-semibold text-muted-foreground">New Role Code</Label>
             <Input
-              className="mt-1.5 font-mono"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
+              className="mt-1.5"
+              value={name}
+              onChange={(e) => setName(e.target.value.slice(0, 50))}
             />
           </div>
           <div className="flex items-center gap-3 rounded-lg border border-border bg-muted/40 p-3">
@@ -1399,37 +1499,26 @@ function DuplicateDialog({
             <div>
               <div className="text-sm font-semibold text-foreground">Copy Permissions</div>
               <div className="text-xs text-muted-foreground">
-                Carry over the full permission matrix from {role.name}.
+                Carry over all {role.permissionIds.length} permissions from {role.name}.
               </div>
             </div>
           </div>
+          {error && <p className="text-sm font-medium text-rose-600">{error}</p>}
         </div>
         <DialogFooter>
           <button
             onClick={onClose}
-            className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-semibold text-foreground hover:bg-muted"
+            disabled={busy}
+            className="rounded-md border border-border bg-surface px-4 py-2 text-sm font-semibold text-foreground hover:bg-muted disabled:opacity-50"
           >
             Cancel
           </button>
           <button
-            onClick={() =>
-              onSave({
-                ...role,
-                code,
-                name,
-                assignedUsers: 0,
-                status: "Active",
-                isSystem: false,
-                createdAt: new Date().toISOString().slice(0, 10),
-                createdBy: "Aditi Khanna",
-                modifiedBy: "Aditi Khanna",
-                lastUpdated: new Date().toISOString(),
-                permissions: copyPerms ? JSON.parse(JSON.stringify(role.permissions)) : emptyMatrix(),
-              })
-            }
-            className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary-hover"
+            onClick={save}
+            disabled={busy}
+            className="rounded-md bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50"
           >
-            Save
+            {busy ? "Saving…" : "Save"}
           </button>
         </DialogFooter>
       </DialogContent>
@@ -1558,7 +1647,8 @@ function RoleProfileDialog({
             <div className="flex items-center gap-2">
               <button
                 onClick={() => onEdit(role)}
-                disabled={role.isSystem}
+                disabled={role.isSuperAdmin}
+                title={role.isSuperAdmin ? "Super Admin bypasses permission checks" : undefined}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-semibold text-foreground hover:bg-muted disabled:opacity-40"
               >
                 <Pencil className="h-3.5 w-3.5" /> Edit Role
@@ -1631,7 +1721,21 @@ function RoleProfileDialog({
               </div>
             </TabsContent>
 
-            <TabsContent value="permissions" className="mt-0">
+            <TabsContent value="permissions" className="mt-0 space-y-3">
+              {role.isSuperAdmin ? (
+                <div className="flex items-start gap-2 rounded-lg border border-violet-200 bg-violet-50 p-3 text-sm text-violet-800">
+                  <Lock className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>
+                    <strong>Super Admin has full access.</strong> It bypasses every permission check
+                    on the server, so its permission set is fixed and not editable.
+                  </span>
+                </div>
+              ) : (
+                <div className="rounded-lg border border-border bg-muted/30 p-3 text-xs text-muted-foreground">
+                  This is a grouped overview. Use <strong>Edit Role</strong> to see and change the
+                  full permission list that's actually saved for this role.
+                </div>
+              )}
               <PermissionMatrixGrid matrix={role.permissions} readOnly />
             </TabsContent>
 
