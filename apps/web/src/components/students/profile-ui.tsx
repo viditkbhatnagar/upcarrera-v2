@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { AlertTriangle, FolderOpen, Inbox, Loader2, RefreshCcw } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import type { ApiLinkedApplication, ApiStudentDetail } from "./profile-types";
 
 export const formatINR = (n: number | null | undefined): string =>
   "₹" + Number(n ?? 0).toLocaleString("en-IN", { maximumFractionDigits: 0 });
@@ -111,6 +112,77 @@ export function EmptyTab({
       <p className="max-w-sm text-xs text-muted-foreground">{description}</p>
     </div>
   );
+}
+
+/* ---------------- admission status ---------------- */
+
+// Pipeline-code -> badge styling. Falls back to neutral slate for unknown labels.
+const STATUS_STYLES: Record<string, string> = {
+  Pending: "bg-orange-100 text-orange-700 ring-orange-200",
+  "In Progress": "bg-sky-100 text-sky-700 ring-sky-200",
+  Enrolled: "bg-emerald-100 text-emerald-700 ring-emerald-200",
+  "Passed Out": "bg-primary/10 text-primary ring-primary/20",
+  Dropout: "bg-red-100 text-red-700 ring-red-200",
+  Cancelled: "bg-slate-100 text-slate-700 ring-slate-200",
+};
+const STATUS_DOT: Record<string, string> = {
+  Pending: "bg-orange-500",
+  "In Progress": "bg-sky-500",
+  Enrolled: "bg-emerald-500",
+  "Passed Out": "bg-primary",
+  Dropout: "bg-red-500",
+  Cancelled: "bg-slate-400",
+};
+
+export function statusStyle(label: string | null | undefined): string {
+  return (label && STATUS_STYLES[label]) || "bg-slate-100 text-slate-700 ring-slate-200";
+}
+export function statusDot(label: string | null | undefined): string {
+  return (label && STATUS_DOT[label]) || "bg-slate-400";
+}
+
+/** The pill shown wherever an admission status is displayed. */
+export function StatusBadge({
+  label,
+  className,
+}: {
+  label: string | null | undefined;
+  className?: string;
+}) {
+  return (
+    <span
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset",
+        statusStyle(label),
+        className,
+      )}
+    >
+      <span className={cn("h-1.5 w-1.5 rounded-full", statusDot(label))} />
+      {dash(label)}
+    </span>
+  );
+}
+
+/* ---------------- admission ids ---------------- */
+
+const LINK_BASIS_HINT: Record<ApiLinkedApplication["link_basis"], string> = {
+  application_id: "",
+  records: "Linked through the student's documents or qualifications",
+  contact: "Matched by the student's email or mobile",
+};
+
+/** Application ID / Enrollment ID: the student's own value, else the linked application's. */
+export function admissionIds(student: ApiStudentDetail) {
+  const app = student.application;
+  const ownAppId = student.application_id?.trim() ? student.application_id : null;
+  const ownEnrId = student.enrollment_id?.trim() ? student.enrollment_id : null;
+  return {
+    applicationId: ownAppId ?? app?.display_id ?? null,
+    applicationHint:
+      !ownAppId && app ? "From the linked application" : app ? LINK_BASIS_HINT[app.link_basis] : "",
+    enrollmentId: ownEnrId ?? app?.enrollment_id ?? null,
+    enrollmentHint: !ownEnrId && app?.enrollment_id ? "From the linked application" : "",
+  };
 }
 
 export function EmptyInline({ label }: { label: string }) {

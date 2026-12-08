@@ -16,7 +16,6 @@ import {
   FolderOpen,
   School,
   Activity,
-  GraduationCap,
   RefreshCcw,
   AlertTriangle,
   Inbox,
@@ -25,17 +24,19 @@ import { cn } from "@/lib/utils";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StudentCallPanel } from "@/components/calls/student-call-panel";
-import type {
-  ApiLinkedApplication,
-  ApiStudentDetail,
-} from "@/components/students/profile-types";
+import type { ApiStudentDetail } from "@/components/students/profile-types";
 import {
-  InfoRow,
-  SectionCard,
   dash,
   formatDate,
-  formatINR,
+  statusDot,
+  statusStyle,
 } from "@/components/students/profile-ui";
+import {
+  AdmissionInfoCard,
+  CurrentStatusCard,
+  StudentInfoCard,
+  UniversityInfoCard,
+} from "@/components/students/profile-overview-cards";
 import { FinanceTab } from "@/components/students/profile-finance";
 import { DocumentsTab } from "@/components/students/profile-documents";
 import { TimelineTab } from "@/components/students/profile-timeline";
@@ -57,22 +58,6 @@ export const Route = createFileRoute("/students/students/$id")({
  * (QA ST01); Documents and Timeline load from their own endpoints when opened.
  * ------------------------------------------------------------------ */
 
-const LINK_BASIS_HINT: Record<ApiLinkedApplication["link_basis"], string> = {
-  application_id: "",
-  records: "Linked through the student's documents or qualifications",
-  contact: "Matched by the student's email or mobile",
-};
-
-function initials(name: string | null | undefined, fallback: string): string {
-  const source = name && name.trim() !== "" ? name : fallback;
-  return source
-    .split(/\s+/)
-    .map((w) => w[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
-}
-
 // The route param is a display id (e.g. "STU-1042" or an enrollment_id). The API
 // keys on the numeric students PK, so resolve the numeric portion of the param.
 function numericIdFromParam(param: string): number | null {
@@ -81,31 +66,6 @@ function numericIdFromParam(param: string): number | null {
   // STU-<n> / plain <n> -> the (last) numeric run is the PK we link by.
   const n = Number(digits[digits.length - 1]);
   return Number.isInteger(n) && n > 0 ? n : null;
-}
-
-// Pipeline-code -> badge styling. Falls back to neutral slate for unknown labels.
-const STATUS_STYLES: Record<string, string> = {
-  Pending: "bg-orange-100 text-orange-700 ring-orange-200",
-  "In Progress": "bg-sky-100 text-sky-700 ring-sky-200",
-  Enrolled: "bg-emerald-100 text-emerald-700 ring-emerald-200",
-  "Passed Out": "bg-primary/10 text-primary ring-primary/20",
-  Dropout: "bg-red-100 text-red-700 ring-red-200",
-  Cancelled: "bg-slate-100 text-slate-700 ring-slate-200",
-};
-const STATUS_DOT: Record<string, string> = {
-  Pending: "bg-orange-500",
-  "In Progress": "bg-sky-500",
-  Enrolled: "bg-emerald-500",
-  "Passed Out": "bg-primary",
-  Dropout: "bg-red-500",
-  Cancelled: "bg-slate-400",
-};
-
-function statusStyle(label: string | null | undefined): string {
-  return (label && STATUS_STYLES[label]) || "bg-slate-100 text-slate-700 ring-slate-200";
-}
-function statusDot(label: string | null | undefined): string {
-  return (label && STATUS_DOT[label]) || "bg-slate-400";
 }
 
 /* ---------------- page ---------------- */
@@ -266,127 +226,19 @@ function StudentDetailContent({ student }: { student: ApiStudentDetail }) {
 
 /* ---------------- tabs ---------------- */
 
-/** Application ID / Enrollment ID: the student's own value, else the linked application's. */
-function admissionIds(student: ApiStudentDetail) {
-  const app = student.application;
-  const ownAppId = student.application_id?.trim() ? student.application_id : null;
-  const ownEnrId = student.enrollment_id?.trim() ? student.enrollment_id : null;
-  return {
-    applicationId: ownAppId ?? app?.display_id ?? null,
-    applicationHint:
-      !ownAppId && app ? "From the linked application" : app ? LINK_BASIS_HINT[app.link_basis] : "",
-    enrollmentId: ownEnrId ?? app?.enrollment_id ?? null,
-    enrollmentHint: !ownEnrId && app?.enrollment_id ? "From the linked application" : "",
-  };
-}
-
 function OverviewTab({ student }: { student: ApiStudentDetail }) {
-  const finance = student.finance;
-  const total = finance?.total ?? 0;
-  const paid = finance?.paid ?? 0;
-  const collection = total > 0 ? Math.round((paid / total) * 100) : 0;
-  const ids = admissionIds(student);
-  const app = student.application;
-
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      <SectionCard title="Student Information" icon={UserIcon}>
-        <InfoRow label="Full Name" value={dash(student.name)} />
-        <InfoRow label="Email" value={dash(student.email)} />
-        <InfoRow label="Phone" value={dash(student.phone)} />
-        <InfoRow label="WhatsApp" value={dash(student.whatsapp_no)} />
-        <InfoRow
-          label="Enrollment ID"
-          value={<span className="font-mono">{dash(ids.enrollmentId)}</span>}
-          hint={ids.enrollmentHint || undefined}
-        />
-      </SectionCard>
-
-      <SectionCard title="Admission Information" icon={GraduationCap}>
-        <InfoRow
-          label="Application ID"
-          value={<span className="font-mono">{dash(ids.applicationId)}</span>}
-          hint={ids.applicationHint || undefined}
-        />
-        {app && (
-          <>
-            <InfoRow
-              label="Application created"
-              value={formatDate(app.created_at)}
-              hint={app.created_by_name ? `by ${app.created_by_name}` : undefined}
-            />
-            <InfoRow
-              label="Converted to student"
-              value={app.is_converted ? formatDate(app.converted_at) : "Not converted"}
-              hint={app.converted_by_name ? `by ${app.converted_by_name}` : undefined}
-            />
-          </>
-        )}
-        {!app && !ids.applicationId && (
-          <InfoRow
-            label="Application"
-            value="None linked"
-            hint="No application in the records points at this student"
-          />
-        )}
-        <InfoRow label="Enrollment Date" value={formatDate(student.enrollment_date)} />
-        <InfoRow label="Source" value={dash(student.source)} />
-        <InfoRow label="Counsellor" value={dash(student.consultant_name)} />
-      </SectionCard>
-
-      <SectionCard title="University Information" icon={Building2}>
-        <InfoRow label="University" value={dash(student.university_title)} />
-        <InfoRow label="Course" value={dash(student.course_title)} />
-        <InfoRow label="Specialisation" value={dash(student.specialisation_title)} />
-        <InfoRow label="Session" value={dash(student.session_title)} />
-      </SectionCard>
-
-      <SectionCard title="Current Status" icon={Activity}>
-        <InfoRow
-          label="Status"
-          value={
-            <span
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ring-1 ring-inset",
-                statusStyle(student.admission_status_label),
-              )}
-            >
-              <span
-                className={cn(
-                  "h-1.5 w-1.5 rounded-full",
-                  statusDot(student.admission_status_label),
-                )}
-              />
-              {dash(student.admission_status_label)}
-            </span>
-          }
-        />
-        <InfoRow label="Fee Collection" value={total > 0 ? `${collection}%` : "—"} />
-        <InfoRow label="Paid" value={formatINR(finance?.paid)} />
-        <InfoRow label="Outstanding" value={formatINR(finance?.outstanding)} />
-        <InfoRow label="Fee installments" value={String(finance?.installment_count ?? 0)} />
-      </SectionCard>
+      <StudentInfoCard student={student} />
+      <AdmissionInfoCard student={student} />
+      <UniversityInfoCard student={student} variant="overview" />
+      <CurrentStatusCard student={student} />
     </div>
   );
 }
 
 function UniversityTab({ student }: { student: ApiStudentDetail }) {
-  const ids = admissionIds(student);
-  return (
-    <SectionCard title="University Information" icon={School}>
-      <InfoRow label="University" value={dash(student.university_title)} />
-      <InfoRow label="Course" value={dash(student.course_title)} />
-      <InfoRow label="Specialisation" value={dash(student.specialisation_title)} />
-      <InfoRow label="Session" value={dash(student.session_title)} />
-      <InfoRow label="Mode" value={dash(student.mode)} />
-      <InfoRow label="ABC ID" value={<span className="font-mono">{dash(student.abc_id)}</span>} />
-      <InfoRow
-        label="Enrollment ID"
-        value={<span className="font-mono">{dash(ids.enrollmentId)}</span>}
-        hint={ids.enrollmentHint || undefined}
-      />
-    </SectionCard>
-  );
+  return <UniversityInfoCard student={student} variant="full" />;
 }
 
 /* ---------------- state views ---------------- */

@@ -10,10 +10,9 @@
 
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle, CheckCircle2, Loader2 } from "lucide-react";
+import { CheckCircle2, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiGet, apiPatch } from "@/lib/api";
-import { cn } from "@/lib/utils";
 import {
   Dialog,
   DialogContent,
@@ -21,18 +20,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import {
-  type CatalogOption,
   useCounsellorOptions,
   useCourseOptions,
   useIntakeOptions,
@@ -48,30 +38,14 @@ import {
   seedFromRaw,
   validateStudentForm,
 } from "./student-edit-form";
+import {
+  ErrorBanner,
+  STATUS_OPTIONS,
+  SelectField,
+  TextField,
+  withCurrent,
+} from "./profile-edit-fields";
 import { dash, errorText } from "./profile-ui";
-
-/** Radix Select cannot hold "" as an item value; this stands for "none". */
-const NONE = "__none__";
-
-/** students.admission_status codes (the API's ADMISSION_STATUS_LABELS). */
-const STATUS_OPTIONS: CatalogOption[] = [
-  { value: "0", label: "Pending" },
-  { value: "1", label: "In Progress" },
-  { value: "2", label: "Enrolled" },
-  { value: "3", label: "Passed Out" },
-  { value: "4", label: "Dropout" },
-  { value: "5", label: "Cancelled" },
-];
-
-/** Keep the current value selectable even when the catalog no longer lists it. */
-function withCurrent(
-  options: CatalogOption[],
-  value: string,
-  label: string | null | undefined,
-): CatalogOption[] {
-  if (!value || options.some((o) => o.value === value)) return options;
-  return [{ value, label: label?.trim() || "Current value" }, ...options];
-}
 
 export function StudentEditDialog({
   studentId,
@@ -274,14 +248,6 @@ function EditForm({ row, onClose }: { row: RawStudent; onClose: () => void }) {
 
 /* ---------------- field primitives ---------------- */
 
-interface FieldProps {
-  form: StudentForm;
-  errors: StudentFormErrors;
-  update: (key: StudentFormKey, value: string) => void;
-  name: StudentFormKey;
-  label: string;
-}
-
 function FieldGroup({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <fieldset>
@@ -290,85 +256,5 @@ function FieldGroup({ title, children }: { title: string; children: React.ReactN
       </legend>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{children}</div>
     </fieldset>
-  );
-}
-
-function FieldError({ message }: { message?: string }) {
-  return message ? <p className="mt-1 text-[11px] text-red-600">{message}</p> : null;
-}
-
-function TextField({
-  form,
-  errors,
-  update,
-  name,
-  label,
-  type = "text",
-  placeholder,
-}: FieldProps & { type?: string; placeholder?: string }) {
-  const id = `student-edit-${name}`;
-  return (
-    <div>
-      <Label htmlFor={id} className="text-xs font-semibold">
-        {label}
-      </Label>
-      <Input
-        id={id}
-        type={type}
-        placeholder={placeholder}
-        className={cn("mt-1.5 h-9 text-sm", errors[name] && "border-red-400")}
-        value={form[name]}
-        onChange={(e) => update(name, e.target.value)}
-      />
-      <FieldError message={errors[name]} />
-    </div>
-  );
-}
-
-function SelectField({
-  form,
-  errors,
-  update,
-  name,
-  label,
-  options,
-  clearable,
-  disabled,
-}: FieldProps & { options: CatalogOption[]; clearable?: boolean; disabled?: boolean }) {
-  return (
-    <div>
-      <Label className="text-xs font-semibold">{label}</Label>
-      <Select
-        value={form[name] || (clearable ? NONE : undefined)}
-        onValueChange={(v) => update(name, v === NONE ? "" : v)}
-        disabled={disabled}
-      >
-        <SelectTrigger className={cn("mt-1.5 h-9 text-sm", errors[name] && "border-red-400")}>
-          <SelectValue placeholder={`Select ${label.toLowerCase()}`} />
-        </SelectTrigger>
-        <SelectContent>
-          {clearable && <SelectItem value={NONE}>None</SelectItem>}
-          {options.map((o) => (
-            <SelectItem key={o.value} value={o.value}>
-              {o.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <FieldError message={errors[name]} />
-    </div>
-  );
-}
-
-function ErrorBanner({ message }: { message: string | null }) {
-  if (!message) return null;
-  return (
-    <div
-      role="alert"
-      className="flex items-start gap-2 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-700 dark:border-red-500/40 dark:bg-red-500/10 dark:text-red-300"
-    >
-      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-      <span>{message}</span>
-    </div>
   );
 }

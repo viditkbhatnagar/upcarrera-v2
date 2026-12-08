@@ -111,13 +111,29 @@ export function changedFields(
   return body;
 }
 
-export function validateStudentForm(form: StudentForm, seed: StudentForm): StudentFormErrors {
+/**
+ * Validate only the fields a given editor owns. The profile's per-card editors
+ * each touch a subset of the form, so a rule (counsellor required, a phone
+ * shape) must only fire when its field is actually on screen — otherwise saving
+ * the Student Information card would be blocked by a missing counsellor it never
+ * shows. `keys` lists the fields present in this editor.
+ */
+export function validateCard(
+  form: StudentForm,
+  seed: StudentForm,
+  keys: readonly StudentFormKey[],
+): StudentFormErrors {
   const errors: StudentFormErrors = {};
-  if (!form.consultant_id) errors.consultant_id = "A counsellor is required.";
-  if (seed.admission_status !== "" && form.admission_status === "") {
+  const has = (k: StudentFormKey) => keys.includes(k);
+
+  if (has("consultant_id") && !form.consultant_id) {
+    errors.consultant_id = "A counsellor is required.";
+  }
+  if (has("admission_status") && seed.admission_status !== "" && form.admission_status === "") {
     errors.admission_status = "Choose a status.";
   }
   for (const key of ["whatsapp_no", "second_phone"] as const) {
+    if (!has(key)) continue;
     const v = form[key].trim();
     // Only a changed value is checked: a legacy value nobody touched is not ours to reject.
     if (v && v !== seed[key].trim() && !PHONE_SHAPE.test(v)) {
@@ -125,7 +141,11 @@ export function validateStudentForm(form: StudentForm, seed: StudentForm): Stude
     }
   }
   for (const [key, max] of Object.entries(MAX_LENGTH) as Array<[StudentFormKey, number]>) {
-    if (form[key].trim().length > max) errors[key] = `At most ${max} characters.`;
+    if (has(key) && form[key].trim().length > max) errors[key] = `At most ${max} characters.`;
   }
   return errors;
+}
+
+export function validateStudentForm(form: StudentForm, seed: StudentForm): StudentFormErrors {
+  return validateCard(form, seed, Object.keys(form) as StudentFormKey[]);
 }
