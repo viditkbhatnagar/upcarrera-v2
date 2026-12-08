@@ -208,7 +208,7 @@ function StudentDetailContent({ student }: { student: ApiStudentDetail }) {
           <FinanceTab finance={finance} />
         </TabsContent>
         <TabsContent value="documents">
-          <DocumentsTab studentId={student.id} />
+          <DocumentsTab studentId={student.id} studentUserId={student.student_id} />
         </TabsContent>
         <TabsContent value="university">
           <UniversityTab student={student} />

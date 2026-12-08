@@ -97,12 +97,16 @@ export const apiDelete = <T = unknown>(path: string) => request<T>(path, { metho
  * the multipart Content-Type/boundary. Unwraps the same {status,message,data}
  * envelope as request().
  */
-export async function apiUpload<T = unknown>(path: string, formData: FormData): Promise<T> {
+export async function apiUpload<T = unknown>(
+  path: string,
+  formData: FormData,
+  method: "POST" | "PATCH" = "POST",
+): Promise<T> {
   const token = getToken();
   const headers: Record<string, string> = {};
   if (token) headers.Authorization = `Bearer ${token}`;
 
-  const res = await fetch(buildUrl(path), { method: "POST", headers, body: formData });
+  const res = await fetch(buildUrl(path), { method, headers, body: formData });
   if (res.status === 401) {
     clearSession();
     if (typeof window !== "undefined" && window.location.pathname !== "/login") {
@@ -130,6 +134,12 @@ export async function apiUpload<T = unknown>(path: string, formData: FormData): 
 export async function apiFileBlobUrl(
   path: string,
   query?: RequestOptions["query"],
+  /**
+   * Re-wrap the downloaded bytes with this MIME type before making the object
+   * URL. The secure download route serves `application/octet-stream` (so it is
+   * saved, not rendered); pass the real type here to preview an image/PDF inline.
+   */
+  typeOverride?: string,
 ): Promise<string> {
   const token = getToken();
   const headers: Record<string, string> = {};
@@ -138,5 +148,6 @@ export async function apiFileBlobUrl(
   const res = await fetch(buildUrl(path, query), { headers });
   if (!res.ok) throw new ApiError(`Failed to load file (${res.status})`, res.status);
   const blob = await res.blob();
-  return URL.createObjectURL(blob);
+  const out = typeOverride ? blob.slice(0, blob.size, typeOverride) : blob;
+  return URL.createObjectURL(out);
 }

@@ -256,7 +256,7 @@ function StudentContent({ student: s, displayId }: { student: ApiStudentDetail; 
           <FinanceTab finance={finance} />
         </TabsContent>
         <TabsContent value="documents" className="mt-4">
-          <DocumentsTab studentId={s.id} />
+          <DocumentsTab studentId={s.id} studentUserId={s.student_id} />
         </TabsContent>
         <TabsContent value="timeline" className="mt-4">
           <TimelineTab studentId={s.id} />
