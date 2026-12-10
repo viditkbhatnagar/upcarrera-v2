@@ -44,13 +44,13 @@ export class PermissionsGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    const requiredSlug = this.reflector.getAllAndOverride<string>(PERMISSION_KEY, [
+    const requiredSlugs = this.reflector.getAllAndOverride<string[]>(PERMISSION_KEY, [
       context.getHandler(),
       context.getClass(),
     ]);
 
     // No @RequirePermission on this route -> nothing to enforce.
-    if (!requiredSlug) return true;
+    if (!requiredSlugs || requiredSlugs.length === 0) return true;
 
     const { user } = context.switchToHttp().getRequest();
     const userId = Number(user?.userId ?? user?.id);
@@ -73,9 +73,10 @@ export class PermissionsGuard implements CanActivate {
     if (roleId === SUPER_ADMIN_ROLE_ID) return true;
 
     const slugs = await this.getRoleSlugs(roleId);
-    if (!slugs.has(requiredSlug)) {
+    // OR semantics: holding ANY one of the required slugs is enough.
+    if (!requiredSlugs.some((slug) => slugs.has(slug))) {
       throw new ForbiddenException(
-        `Your role does not have the required permission: ${requiredSlug}`,
+        `Your role does not have the required permission: ${requiredSlugs.join(' or ')}`,
       );
     }
     return true;

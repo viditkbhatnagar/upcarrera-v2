@@ -7,10 +7,17 @@
 // the student's specialisation. This tab shows all of it, and says which figure
 // the Total is based on.
 
-import { CheckCircle2, Clock, CreditCard, Download, GraduationCap, Receipt, Wallet } from "lucide-react";
+import { useState } from "react";
+import { CheckCircle2, Clock, CreditCard, Download, GraduationCap, Pencil, Plus, Receipt, Wallet } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { downloadCsv } from "@/components/applications/export-csv";
+import { useAccess } from "@/components/applications/use-access";
 import type { ApiFinance, ApiInstallment } from "./profile-types";
+import {
+  CourseFeeDialog,
+  InstallmentDialog,
+  canManageFinance,
+} from "./profile-finance-edit";
 
 // E8: a running balance for a fee schedule — the total drawn down by each
 // installment, floored at 0 (installments can exceed an invoice-based total).
@@ -78,16 +85,67 @@ export function hasFinanceRecords(finance: ApiFinance | null): finance is ApiFin
   );
 }
 
-export function FinanceTab({ finance }: { finance: ApiFinance | null }) {
+export function FinanceTab({
+  finance,
+  studentUserId,
+}: {
+  finance: ApiFinance | null;
+  /** The student's users id — what the fee ledger (student_payments) is keyed on. */
+  studentUserId: number;
+}) {
+  const access = useAccess();
+  const canEdit = canManageFinance(access.data?.role_key);
+  const [addOpen, setAddOpen] = useState(false);
+  const [editRow, setEditRow] = useState<ApiInstallment | null>(null);
+  const [feeOpen, setFeeOpen] = useState(false);
+
+  const dialogs = (
+    <>
+      <InstallmentDialog
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        studentUserId={studentUserId}
+      />
+      <InstallmentDialog
+        open={editRow != null}
+        onClose={() => setEditRow(null)}
+        studentUserId={studentUserId}
+        installment={editRow ?? undefined}
+      />
+      <CourseFeeDialog
+        open={feeOpen}
+        onClose={() => setFeeOpen(false)}
+        studentUserId={studentUserId}
+        currentFee={finance?.course_fee.amount ?? null}
+        currentReason={finance?.course_fee.special_reason ?? null}
+      />
+    </>
+  );
+
   if (!hasFinanceRecords(finance)) {
     return (
       <div className="space-y-4">
         <FinanceStats finance={finance} />
-        <EmptyTab
-          icon={Wallet}
-          title="No finance records"
-          description="No course fee, fee installment, invoice or payment is on file for this student."
-        />
+        {canEdit ? (
+          <div className="flex flex-col items-center gap-3 rounded-2xl border border-dashed border-border bg-surface px-6 py-12 text-center">
+            <Wallet className="h-8 w-8 text-muted-foreground/50" />
+            <div className="text-sm font-semibold text-foreground">No finance records yet</div>
+            <p className="max-w-sm text-xs text-muted-foreground">
+              Set the course fee and record the student’s fee installments.
+            </p>
+            <div className="flex flex-wrap justify-center gap-2">
+              <EditButton onClick={() => setFeeOpen(true)} icon={GraduationCap} label="Set course fee" primary />
+              <EditButton onClick={() => setAddOpen(true)} icon={Plus} label="Add installment" />
+            </div>
+          </div>
+        ) : (
+          <EmptyTab
+            icon={Wallet}
+            title="No finance records"
+            description="No course fee, fee installment, invoice or payment is on file for this student."
+          />
+        )}
+        {dialogs}
       </div>
     );
   }
@@ -97,9 +155,19 @@ export function FinanceTab({ finance }: { finance: ApiFinance | null }) {
       <FinanceStats finance={finance} />
       <p className="text-xs text-muted-foreground">{BASIS_TEXT[finance.total_basis]}</p>
 
-      {finance.course_fee.amount != null && <CourseFeeCard finance={finance} />}
+      {finance.course_fee.amount != null && (
+        <CourseFeeCard finance={finance} canEdit={canEdit} onEdit={() => setFeeOpen(true)} />
+      )}
 
-      <SectionCard title="Fee Installments" icon={Receipt}>
+      <SectionCard
+        title="Fee Installments"
+        icon={Receipt}
+        action={
+          canEdit ? (
+            <EditButton onClick={() => setAddOpen(true)} icon={Plus} label="Add installment" />
+          ) : undefined
+        }
+      >
         <div className="mb-3 flex justify-end">
           <button
             type="button"
@@ -112,14 +180,48 @@ export function FinanceTab({ finance }: { finance: ApiFinance | null }) {
         {finance.installments.length === 0 ? (
           <EmptyInline label="No installments recorded." />
         ) : (
-          <InstallmentsTable rows={finance.installments} total={finance.total} />
+          <InstallmentsTable
+            rows={finance.installments}
+            total={finance.total}
+            canEdit={canEdit}
+            onEdit={setEditRow}
+          />
         )}
       </SectionCard>
 
       {(finance.invoice_count > 0 || finance.payment_count > 0) && (
         <InvoicesCard finance={finance} />
       )}
+      {dialogs}
     </div>
+  );
+}
+
+function EditButton({
+  onClick,
+  icon: Icon,
+  label,
+  primary,
+}: {
+  onClick: () => void;
+  icon: typeof Plus;
+  label: string;
+  primary?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        "inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition",
+        primary
+          ? "bg-accent text-accent-foreground shadow hover:bg-accent-hover"
+          : "border border-border bg-surface text-foreground hover:bg-muted",
+      )}
+    >
+      <Icon className="h-3.5 w-3.5" />
+      {label}
+    </button>
   );
 }
 
@@ -143,10 +245,32 @@ function FinanceStats({ finance }: { finance: ApiFinance | null }) {
   );
 }
 
-function CourseFeeCard({ finance }: { finance: ApiFinance }) {
+function CourseFeeCard({
+  finance,
+  canEdit,
+  onEdit,
+}: {
+  finance: ApiFinance;
+  canEdit: boolean;
+  onEdit: () => void;
+}) {
   const fee = finance.course_fee;
   return (
-    <SectionCard title="Course Fee" icon={GraduationCap}>
+    <SectionCard
+      title="Course Fee"
+      icon={GraduationCap}
+      action={
+        canEdit ? (
+          <button
+            type="button"
+            onClick={onEdit}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs font-semibold text-foreground transition hover:bg-muted"
+          >
+            <Pencil className="h-3.5 w-3.5" /> Edit
+          </button>
+        ) : undefined
+      }
+    >
       <InfoRow label="Fee that applies" value={formatINR(fee.amount)} />
       {fee.special_fee != null && (
         <>
@@ -162,7 +286,17 @@ function CourseFeeCard({ finance }: { finance: ApiFinance }) {
   );
 }
 
-function InstallmentsTable({ rows, total }: { rows: ApiInstallment[]; total: number }) {
+function InstallmentsTable({
+  rows,
+  total,
+  canEdit,
+  onEdit,
+}: {
+  rows: ApiInstallment[];
+  total: number;
+  canEdit: boolean;
+  onEdit: (row: ApiInstallment) => void;
+}) {
   const balances = runningBalances(total, rows);
   return (
     <div className="overflow-x-auto">
@@ -176,6 +310,7 @@ function InstallmentsTable({ rows, total }: { rows: ApiInstallment[]; total: num
             <th className="py-2 font-semibold">Mode</th>
             <th className="py-2 font-semibold">Status</th>
             <th className="py-2 font-semibold text-right">Balance</th>
+            {canEdit && <th className="py-2 font-semibold text-right">Edit</th>}
           </tr>
         </thead>
         <tbody>
@@ -194,6 +329,17 @@ function InstallmentsTable({ rows, total }: { rows: ApiInstallment[]; total: num
                 <StatusBadge paid={r.is_paid} label={r.status?.trim() || (r.is_paid ? "Paid" : "Pending")} />
               </td>
               <td className="py-2.5 text-right tabular-nums text-muted-foreground">{formatINR(balances[i])}</td>
+              {canEdit && (
+                <td className="py-2.5 text-right">
+                  <button
+                    type="button"
+                    onClick={() => onEdit(r)}
+                    className="inline-flex items-center gap-1 rounded-md border border-border bg-surface px-2 py-1 text-xs font-semibold text-foreground transition hover:bg-muted"
+                  >
+                    <Pencil className="h-3 w-3" /> Edit
+                  </button>
+                </td>
+              )}
             </tr>
           ))}
         </tbody>

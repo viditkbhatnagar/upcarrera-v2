@@ -55,7 +55,9 @@ export class FilesController {
   }
 
   @Post('student-document')
-  @RequirePermission('crm:applications.edit')
+  // Accounts manage a student's documents too, so either application-edit or
+  // finance-manage may upload (Sharon, Business Strategy: accounts upload access).
+  @RequirePermission('crm:applications.edit', 'crm:finance.manage')
   @ResponseMessage('Document uploaded successfully!')
   @UseInterceptors(FileInterceptor('file'))
   createStudentDocument(

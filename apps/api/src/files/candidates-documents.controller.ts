@@ -47,7 +47,9 @@ export class CandidatesDocumentsController {
   // the students/applications document twins (403 out of scope / 404 missing). The
   // permission slug mirrors those twins.
   @Patch('documents/:id')
-  @RequirePermission('crm:applications.edit')
+  // Upload-into-slot / replace-file is used from the student profile by accounts
+  // too, so finance-manage may also act here (Sharon: accounts upload access).
+  @RequirePermission('crm:applications.edit', 'crm:finance.manage')
   @ResponseMessage('Document Updated Successfully!')
   @UseInterceptors(FileInterceptor('file'))
   update(

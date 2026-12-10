@@ -1,4 +1,4 @@
-import { IsInt, IsOptional, IsString } from 'class-validator';
+import { IsInt, IsOptional, IsString, Min } from 'class-validator';
 
 /**
  * POST /fee-management/students/:id/installments — inserts a `student_payments`
@@ -11,8 +11,11 @@ export class CreateInstallmentDto {
   @IsString()
   installment_details?: string;
 
+  // A fee installment is a positive amount; guard the ledger against 0 / negatives
+  // (a negative would slip past the "cap paid at course total" check in the service).
   @IsOptional()
   @IsInt()
+  @Min(1)
   amount?: number;
 
   // ISO date strings (YYYY-MM-DD) for the @db.Date columns.
