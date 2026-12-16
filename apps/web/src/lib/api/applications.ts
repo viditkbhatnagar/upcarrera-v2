@@ -180,6 +180,8 @@ export interface ApplicationDetail {
    * Rejected application's tracker ticks only these (spec item 11).
    */
   passed_stages?: Stage[];
+  /** Set when the application is Rejected: the reason and when. */
+  rejection?: { reason: string | null; at: string } | null;
 }
 
 export function getApplication(id: number) {

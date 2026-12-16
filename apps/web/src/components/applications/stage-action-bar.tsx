@@ -16,7 +16,7 @@ export function StageNote({
   tone = "info",
   children,
 }: {
-  tone?: "info" | "muted";
+  tone?: "info" | "muted" | "danger";
   children: React.ReactNode;
 }) {
   return (
@@ -26,7 +26,9 @@ export function StageNote({
         "flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium",
         tone === "info"
           ? "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200"
-          : "border-border bg-muted/40 text-muted-foreground",
+          : tone === "danger"
+            ? "border-red-200 bg-red-50 text-red-800 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200"
+            : "border-border bg-muted/40 text-muted-foreground",
       )}
     >
       <Info className="h-4 w-4 shrink-0" />

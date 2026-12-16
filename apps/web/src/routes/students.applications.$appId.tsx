@@ -245,6 +245,11 @@ function ApplicationProfilePage() {
               <DownloadFormButton appId={app.application_id} fileName={displayId(app)} />
             </div>
           )}
+          {app.effective_stage === "rejected" && (
+            <StageNote tone="danger">
+              Rejected{app.rejection?.reason ? `: ${app.rejection.reason}` : ""}
+            </StageNote>
+          )}
           {/* Spec: a receipt does not move the stage; it is a label inside Payment Pending. */}
           {app.effective_stage === "fee_pending" && pendingPaymentId != null && (
             <StageNote tone="info">Receipt submitted – awaiting verification by Finance</StageNote>

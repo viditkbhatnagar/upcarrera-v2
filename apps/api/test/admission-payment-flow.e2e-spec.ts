@@ -447,6 +447,8 @@ describe('Admission payment flow (e2e)', () => {
       expect.arrayContaining(['lead_added', 'fee_pending', 'paid', 'form_pending', 'counsellor_review', 'sa_verification']),
     );
     expect(d.body.data.passed_stages).not.toContain('converted');
+    // Spec stage 7: a Rejected application is shown with its reason.
+    expect(d.body.data.rejection?.reason).toBe('Eligibility not met');
     expect(
       await prisma.notifications.count({ where: { user_id: ids.counsellor, title: 'Application rejected' } }),
     ).toBeGreaterThan(0);

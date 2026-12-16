@@ -331,6 +331,11 @@ export function CounsellorApplicationDetail({ appId }: { appId: string }) {
         </div>
       </Card>
 
+      {rejected && (
+        <StageNote tone="danger">
+          Rejected{app.rejection?.reason ? `: ${app.rejection.reason}` : ""}
+        </StageNote>
+      )}
       {receiptAwaitingVerification && (
         <StageNote tone="info">Receipt submitted – awaiting verification by Finance</StageNote>
       )}
