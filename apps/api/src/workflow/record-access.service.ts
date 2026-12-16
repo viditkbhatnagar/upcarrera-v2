@@ -9,6 +9,7 @@ import {
   effectiveStage,
   effectiveStageWhere,
   Stage,
+  STAGES,
   StageRow,
 } from './stages';
 
@@ -39,6 +40,9 @@ interface CacheEntry {
 
 /** scopeFor re-reads the role FRESH from the DB, cached only this long. */
 const SCOPE_TTL_MS = 60_000;
+
+/** Every effective stage (the retired fee_verification alias is never effective). */
+const VISIBLE_STAGES: readonly Stage[] = STAGES.filter((s) => s !== 'fee_verification');
 
 /**
  * Server-side record (row) access for applications (QA AP04). It NEVER trusts the
@@ -113,8 +117,13 @@ export class RecordAccessService {
         return { scope: 'owners', ids: await this.teamLeaderIds(id), ...base };
       case 'manager':
         return { scope: 'owners', ids: await this.managerIds(id), ...base };
+      // Spec: Finance and Operations SEE every application (read-only outside
+      // their own step). Deliberately a 'stages' scope listing EVERY stage, not
+      // 'all': 'all' is how the code recognises Admin, so using it would silently
+      // grant Finance/Operations admin powers (corrections, every action).
       case 'accounts':
-        return { scope: 'stages', stages: ['fee_verification'], ...base };
+      case 'operations':
+        return { scope: 'stages', stages: [...VISIBLE_STAGES], ...base };
       case 'student_affairs':
         return {
           scope: 'stages',

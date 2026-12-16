@@ -62,7 +62,8 @@ const FUNNEL_COLOR: Record<Stage, string> = {
   form_pending: "var(--chart-5)",
   counsellor_review: "var(--warning)",
   fee_pending: "var(--warning)",
-  fee_verification: "var(--info)",
+  paid: "var(--info)",
+  fee_verification: "var(--warning)", // retired alias of fee_pending
   sa_verification: "var(--chart-3)",
   converted: "var(--success)",
   rejected: "var(--destructive)",

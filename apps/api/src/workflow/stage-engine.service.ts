@@ -5,6 +5,7 @@ import { AuditService, AuditDb } from './audit.service';
 import {
   effectiveStage,
   effectiveStageWhere,
+  resolveTransitionTarget,
   Stage,
   StageRow,
   transitionFor,
@@ -29,6 +30,11 @@ export interface TransitionOptions {
   refId?: number | null;
   /** Extra columns merged into the applications update (e.g. is_archived on reject). */
   extraData?: Prisma.applicationsUpdateManyMutationInput;
+  /**
+   * A routed target for transitions that declare `alt` targets (verify, accept).
+   * Validated by resolveTransitionTarget — anything the table forbids throws.
+   */
+  to?: Stage | null;
 }
 
 /** The row the engine needs to know the current (pre-move) state. */
@@ -62,13 +68,19 @@ export class StageEngineService {
 
     const fromStage = effectiveStage(row);
     const now = new Date();
+    let to: Stage;
+    try {
+      to = resolveTransitionTarget(t, opts.to);
+    } catch (e) {
+      throw new ConflictException((e as Error).message);
+    }
 
     const data: Prisma.applicationsUpdateManyMutationInput = {
-      stage: t.to,
+      stage: to,
       stage_entered_at: now,
       updated_at: now,
       updated_by: actor.userId,
-      ...(t.to === 'rejected' ? { is_archived: true } : {}),
+      ...(to === 'rejected' ? { is_archived: true } : {}),
       ...(opts.extraData ?? {}),
     };
 
@@ -92,7 +104,7 @@ export class StageEngineService {
       applicationId: row.application_id,
       event: t.event,
       fromStage: t.from,
-      toStage: t.to,
+      toStage: to,
       actor,
       reason: opts.reason ?? null,
       followupDate: opts.followupDate ?? null,
@@ -100,7 +112,7 @@ export class StageEngineService {
       refId: opts.refId ?? null,
     });
 
-    return { from: t.from, to: t.to, event: t.event };
+    return { from: t.from, to, event: t.event };
   }
 
   /**

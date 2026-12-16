@@ -121,11 +121,11 @@ export function CounsellorDashboard() {
           onClick={goApps}
         />
         <KpiCard
-          label="Approval Waiting"
+          label="Verification Pending"
           value={nf(counts?.sa_verification)}
           icon={Timer}
           tone="warning"
-          sub="Forms awaiting approval"
+          sub="With the admission team"
           loading={apps.isLoading}
           onClick={goApps}
         />

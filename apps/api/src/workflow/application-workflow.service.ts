@@ -1,15 +1,17 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import type { applications } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from './audit.service';
-import { RecordAccessService, AccessUser } from './record-access.service';
+import { RecordAccessService, AccessUser, AccessScope } from './record-access.service';
+import { RoleRegistryService } from './role-registry.service';
 import { StageEngineService, StageActor } from './stage-engine.service';
-import { effectiveStage, HOLDABLE_STAGES } from './stages';
+import { effectiveStage, HOLDABLE_STAGES, Stage } from './stages';
 import { istTodayIso, dateOnly } from './ist-date';
 import { normalizeIndianMobile } from '../students/indian-mobile';
 import {
@@ -28,24 +30,53 @@ export class ApplicationWorkflowService {
     private readonly stageEngine: StageEngineService,
     private readonly audit: AuditService,
     private readonly access: RecordAccessService,
+    private readonly roles: RoleRegistryService,
   ) {}
 
   // ---- counsellor stage actions --------------------------------------------
 
+  /**
+   * Confirm & Forward (Form Submitted -> Verification Pending). An application
+   * started under the old form-first order may reach here with no verified
+   * payment; it is routed to Payment Pending instead so Finance still verifies a
+   * receipt before it can be enrolled (verify then forwards it straight on).
+   */
   async accept(applicationId: number, _dto: AcceptApplicationDto, user: AccessUser) {
     const application = await this.load(applicationId);
     this.assertNotOnHold(application);
     await this.access.assertAction(user, application, 'accept'); // CRITIQUE #5
     const actor = await this.actorFor(user);
+    const paid = await this.hasVerifiedPayment(applicationId);
+    const to: Stage = paid ? 'sa_verification' : 'fee_pending';
+    const res = await this.prisma.$transaction((tx) =>
+      this.stageEngine.transition(tx, application, 'accept', actor, { to }),
+    );
+    return { application_id: applicationId, stage: res.to };
+  }
+
+  /**
+   * Lead -> Payment Pending (the counsellor sends the payment plan). Interim:
+   * the plan builder and the plan email land in the next phase behind this same
+   * action; for now it opens Payment Pending so a receipt can be recorded.
+   */
+  async sendPlan(applicationId: number, user: AccessUser) {
+    const application = await this.load(applicationId);
+    this.assertNotOnHold(application);
+    await this.access.assertAction(user, application, 'send_plan');
+    const actor = await this.actorFor(user);
     await this.prisma.$transaction((tx) =>
-      this.stageEngine.transition(tx, application, 'accept', actor),
+      this.stageEngine.transition(tx, application, 'send_plan', actor),
     );
     return { application_id: applicationId, stage: 'fee_pending' };
   }
 
-  // ---- early-funnel moves (interim, owner/admin until the magic link lands) --
+  // ---- form moves ------------------------------------------------------------
 
-  /** lead_added -> form_pending. Manual stand-in for "the form link was sent". */
+  /**
+   * Paid -> Form Pending WITHOUT emailing (Admin escape hatch). The counsellor's
+   * "Send Application Form" goes through POST /applications/:id/magic-link, which
+   * emails the Start Application link AND makes this same move.
+   */
   async sendForm(applicationId: number, user: AccessUser) {
     const application = await this.load(applicationId);
     this.assertNotOnHold(application);
@@ -188,7 +219,8 @@ export class ApplicationWorkflowService {
     }
     const stage = effectiveStage(application);
     // CRITIQUE #5: only an actor who could hold this stage may resume it.
-    await this.access.assertAction(user, application, 'resume');
+    const scope = await this.access.assertAction(user, application, 'resume');
+    await this.assertCanLiftHold(applicationId, scope);
     const actor = await this.actorFor(user);
     const now = new Date();
 
@@ -332,6 +364,33 @@ export class ApplicationWorkflowService {
     });
     if (!application) throw new NotFoundException('Application not found!');
     return application;
+  }
+
+  /**
+   * A hold Finance placed (e.g. waiting for a bank credit) can be lifted only by
+   * Finance or an Admin. Now that a receipt sits in the counsellor's Payment
+   * Pending stage, the stage owner alone would otherwise let the counsellor undo
+   * Finance's hold — the rule the old fee_verification stage gave for free.
+   */
+  private async assertCanLiftHold(applicationId: number, scope: AccessScope): Promise<void> {
+    if (scope.scope === 'all') return; // Admin / Super Admin
+    const lastHold = await this.prisma.application_stage_log.findFirst({
+      where: { application_id: applicationId, event: 'hold' },
+      orderBy: { id: 'desc' },
+      select: { actor_role_id: true },
+    });
+    const holderKey = this.roles.keyForId(lastHold?.actor_role_id ?? null);
+    if (holderKey === 'accounts' && scope.roleKey !== 'accounts') {
+      throw new ForbiddenException('Finance placed this hold; only Finance can resume it.');
+    }
+  }
+
+  /** Whether Finance has verified at least one receipt for this application. */
+  private async hasVerifiedPayment(applicationId: number): Promise<boolean> {
+    const n = await this.prisma.application_payment.count({
+      where: { application_id: applicationId, status: 'verified', deleted_at: null },
+    });
+    return n > 0;
   }
 
   private assertNotOnHold(application: applications): void {

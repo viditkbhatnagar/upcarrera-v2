@@ -68,7 +68,17 @@ describe('Applicant magic link + public form (e2e)', () => {
     return u.id;
   }
 
-  async function createApplication(label: string, courseIdToSet?: number): Promise<number> {
+  /**
+   * Create an application. Payment-first flow: the form link is only sent once the
+   * payment is verified, so by default the fixture is placed at Paid — these tests
+   * exercise the link/form mechanics, not the payment steps (covered by
+   * application-workflow.e2e-spec). Pass atLead to keep a fresh Lead.
+   */
+  async function createApplication(
+    label: string,
+    courseIdToSet?: number,
+    opts: { atLead?: boolean } = {},
+  ): Promise<number> {
     const res = await request(http)
       .post('/api/applications')
       .set(authHeader(tokens.counsellorA))
@@ -81,12 +91,13 @@ describe('Applicant magic link + public form (e2e)', () => {
     expect(res.status).toBe(201);
     const id = res.body.data.application_id as number;
     appIds.push(id);
-    if (courseIdToSet != null) {
-      await prisma.applications.update({
-        where: { application_id: id },
-        data: { course_id: courseIdToSet },
-      });
-    }
+    await prisma.applications.update({
+      where: { application_id: id },
+      data: {
+        ...(courseIdToSet != null ? { course_id: courseIdToSet } : {}),
+        ...(opts.atLead ? {} : { stage: 'paid' }),
+      },
+    });
     return id;
   }
 
@@ -251,6 +262,19 @@ describe('Applicant magic link + public form (e2e)', () => {
   }
 
   // ---- hash-only storage ----------------------------------------------------
+
+  it('AW08: the application form link is refused before Paid, then sent at Paid (-> Form Pending)', async () => {
+    const appId = await createApplication('BeforePaid', undefined, { atLead: true });
+    const early = await issueLink(appId);
+    expect(early.status).toBe(409);
+    expect(lastEmail).toBeNull(); // nothing was emailed
+
+    await prisma.applications.update({ where: { application_id: appId }, data: { stage: 'paid' } });
+    const sent = await issueLink(appId);
+    expect(sent.status).toBe(201);
+    const row = await prisma.applications.findUnique({ where: { application_id: appId } });
+    expect(row!.stage).toBe('form_pending');
+  });
 
   it('stores ONLY the SHA-256 hash of the token; the raw token is never persisted or returned', async () => {
     const appId = await createApplication('Hash');

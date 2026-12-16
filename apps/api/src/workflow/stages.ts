@@ -1,21 +1,37 @@
 import type { Prisma } from '@prisma/client';
 
 /**
- * The application workflow stages (migration 002). The spec's numbers 1-7 are
- * derived here, never stored. `converted` is 7 and the terminal `rejected` is 0
- * (shown with a "legacy" badge for rows archived outside the CRM). "On Hold" is
- * NOT a stage: `applications.hold_at` is set and the stage is kept, so Resume
- * returns the application to the same stage and owner.
+ * The application workflow stages. PAYMENT-FIRST order (developer note, 16 Dec
+ * 2026): Lead -> Payment Pending -> Paid -> Form Pending -> Form Submitted ->
+ * Verification Pending -> Enrolled (or Rejected). The stored keys predate the
+ * re-sequence and are kept (history, audit and stage-log rows reference them);
+ * only the ORDER, the transitions and the labels changed:
+ *
+ *   lead_added        1  Lead
+ *   fee_pending       2  Payment Pending   (a receipt awaiting Finance is a label, not a stage)
+ *   paid              3  Paid              (set ONLY by Finance verifying a receipt)
+ *   form_pending      4  Form Pending
+ *   counsellor_review 5  Form Submitted    (the counsellor reviews, then Confirm & Forward)
+ *   sa_verification   6  Verification Pending (Operations: Enroll Now / Reject)
+ *   converted         7  Enrolled
+ *   rejected          0  Rejected (terminal)
+ *
+ * `fee_verification` is RETIRED: a receipt no longer moves the stage. Rows still
+ * holding it are read as Payment Pending (effectiveStage), so no data migration
+ * is needed; they are rewritten the next time they move. "On Hold" is NOT a
+ * stage: `applications.hold_at` is set and the stage is kept.
  */
 export const STAGES = [
   'lead_added',
+  'fee_pending',
+  'paid',
   'form_pending',
   'counsellor_review',
-  'fee_pending',
-  'fee_verification',
   'sa_verification',
   'converted',
   'rejected',
+  /** Retired alias of fee_pending — never an effective stage. */
+  'fee_verification',
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -23,35 +39,57 @@ export type Stage = (typeof STAGES)[number];
 /** The derived stage number the UI shows. `rejected` is terminal (0). */
 export const STAGE_NO: Readonly<Record<Stage, number>> = {
   lead_added: 1,
-  form_pending: 2,
-  counsellor_review: 3,
-  fee_pending: 4,
-  fee_verification: 5,
+  fee_pending: 2,
+  paid: 3,
+  form_pending: 4,
+  counsellor_review: 5,
   sa_verification: 6,
   converted: 7,
   rejected: 0,
+  fee_verification: 2,
 };
 
-/** Stages on which a hold is allowed (spec: stages 2-6). */
+/** Stages on which a hold is allowed (every live stage after Lead). */
 export const HOLDABLE_STAGES: ReadonlySet<Stage> = new Set<Stage>([
+  'fee_pending',
+  'paid',
   'form_pending',
   'counsellor_review',
-  'fee_pending',
-  'fee_verification',
   'sa_verification',
 ]);
 
-/** Stage owner role_key — who acts on an application while it sits at a stage. */
+/**
+ * Stage owner — who may hold/resume while an application sits at a stage. The
+ * per-action owners live in TRANSITIONS / allowedActions (Finance verifies at
+ * Payment Pending even though the counsellor "owns" chasing it).
+ */
 export const STAGE_OWNER: Readonly<Record<Stage, string | null>> = {
   lead_added: 'counsellor',
+  fee_pending: 'counsellor',
+  paid: 'counsellor',
   form_pending: 'counsellor',
   counsellor_review: 'counsellor',
-  fee_pending: 'counsellor',
-  fee_verification: 'accounts',
-  sa_verification: 'student_affairs',
+  sa_verification: 'operations',
   converted: null,
   rejected: null,
+  fee_verification: 'counsellor',
 };
+
+/**
+ * Role keys that satisfy an owner. TRANSITIONAL: Verification Pending belongs to
+ * the new Operations role, but Student Affairs did this job until now and keeps
+ * it until Operations users are set up. Drop 'student_affairs' here (one line)
+ * once the hand-over is done; Student Affairs then keeps post-enrolment only.
+ */
+const OWNER_ROLES: Readonly<Record<string, readonly string[]>> = {
+  operations: ['operations', 'student_affairs'],
+};
+
+/** Whether a role key satisfies an owner (see OWNER_ROLES). */
+export function roleMatchesOwner(owner: string, roleKey: string | null): boolean {
+  if (roleKey == null) return false;
+  return (OWNER_ROLES[owner] ?? [owner]).includes(roleKey);
+}
 
 /** The minimal application shape the stage derivation reads. */
 export interface StageRow {
@@ -80,6 +118,8 @@ export function effectiveStage(row: StageRow): Stage {
   // counts match today; do NOT "fix" this without re-reconciling those counts and
   // deciding product-side how an LMS archived draft should surface in the CRM.
   if (row.is_archived === true) return 'rejected';
+  // Retired stage: a receipt awaiting Finance is now Payment Pending + a label.
+  if (row.stage === 'fee_verification') return 'fee_pending';
   if (row.stage) return row.stage as Stage;
   if (row.status === false) return 'rejected';
   return 'counsellor_review';
@@ -140,9 +180,21 @@ export function effectiveStageWhere(stage: Stage): Prisma.applicationsWhereInput
         ],
       };
 
+    case 'fee_pending':
+    case 'fee_verification':
+      // Payment Pending also covers the retired fee_verification value (and an
+      // old fee_verification filter/bookmark resolves to Payment Pending).
+      return {
+        AND: [
+          notConverted,
+          { is_archived: false },
+          { stage: { in: ['fee_pending', 'fee_verification'] } },
+        ],
+      };
+
     default:
-      // lead_added | form_pending | fee_pending | fee_verification | sa_verification:
-      // only ever set explicitly; a converted/archived row outranks the column.
+      // lead_added | paid | form_pending | sa_verification: only ever set
+      // explicitly; a converted/archived row outranks the column.
       return {
         AND: [notConverted, { is_archived: false }, { stage }],
       };
@@ -156,32 +208,71 @@ export interface Transition {
   to: Stage;
   event: string;
   owner: string;
+  /**
+   * Other targets the CALLER may route to, decided from facts the table can't
+   * see (see resolveTransitionTarget). Anything else is refused.
+   */
+  alt?: readonly Stage[];
 }
 
 /**
- * The transition table. `approve` (-> converted) is handled by the conversion
- * saga, not by a plain stage update, so it is not listed here; hold/resume do
- * not change the stage and are handled separately.
+ * The transition table — the ONLY way a stage changes. `approve` (-> converted)
+ * is the conversion saga, not a plain update, so it is not listed; hold/resume
+ * keep the stage. Recording a receipt and Finance rejecting one are NOT here:
+ * neither moves the stage (the application stays in Payment Pending).
+ *
+ * Two moves are ROUTED so applications started under the old form-first order
+ * still finish correctly without a data migration:
+ *   verify  Payment Pending -> Paid normally; -> Verification Pending when the
+ *           counsellor already confirmed the form (old order: form, then fee).
+ *   accept  (Confirm & Forward) Form Submitted -> Verification Pending normally;
+ *           -> Payment Pending when no receipt has been verified yet (old order).
  */
 export const TRANSITIONS: readonly Transition[] = [
-  // Early funnel (interim, owner/admin-only). The magic-link workstream will own
-  // the automatic lead_added -> form_pending (form sent) and
-  // form_pending -> counsellor_review (form received) moves; until it lands the
-  // counsellor/admin advances them by hand so stages 1-2 are reachable.
-  { action: 'send_form', from: 'lead_added', to: 'form_pending', event: 'form_sent', owner: 'counsellor' },
-  { action: 'accept', from: 'counsellor_review', to: 'fee_pending', event: 'accepted', owner: 'counsellor' },
+  { action: 'send_plan', from: 'lead_added', to: 'fee_pending', event: 'payment_plan_sent', owner: 'counsellor' },
+  {
+    action: 'verify', from: 'fee_pending', to: 'paid', event: 'fee_verified', owner: 'accounts',
+    alt: ['sa_verification'],
+  },
+  { action: 'send_form', from: 'paid', to: 'form_pending', event: 'form_sent', owner: 'counsellor' },
+  // Fired by the STUDENT submitting the form (actor 'applicant'). The 'applicant'
+  // owner means no staff role gets it as a button; Admin keeps it as an escape
+  // hatch for a form received on paper.
+  { action: 'mark_form_received', from: 'form_pending', to: 'counsellor_review', event: 'form_received', owner: 'applicant' },
+  {
+    action: 'accept', from: 'counsellor_review', to: 'sa_verification', event: 'accepted', owner: 'counsellor',
+    alt: ['fee_pending'],
+  },
   { action: 'reopen', from: 'counsellor_review', to: 'form_pending', event: 'reopened', owner: 'counsellor' },
-  { action: 'record_payment', from: 'fee_pending', to: 'fee_verification', event: 'payment_recorded', owner: 'counsellor' },
-  { action: 'verify', from: 'fee_verification', to: 'sa_verification', event: 'fee_verified', owner: 'accounts' },
-  { action: 'mismatch', from: 'fee_verification', to: 'fee_pending', event: 'fee_mismatch', owner: 'accounts' },
-  { action: 'send_back', from: 'sa_verification', to: 'counsellor_review', event: 'sent_back', owner: 'student_affairs' },
-  { action: 'reject', from: 'sa_verification', to: 'rejected', event: 'rejected', owner: 'student_affairs' },
-  { action: 'mark_form_received', from: 'form_pending', to: 'counsellor_review', event: 'form_received', owner: 'counsellor' },
+  { action: 'send_back', from: 'sa_verification', to: 'counsellor_review', event: 'sent_back', owner: 'operations' },
+  { action: 'reject', from: 'sa_verification', to: 'rejected', event: 'rejected', owner: 'operations' },
 ] as const;
 
 export function transitionFor(action: string): Transition | undefined {
   return TRANSITIONS.find((t) => t.action === action);
 }
+
+/**
+ * The target stage for a transition: its default `to`, or a caller-routed stage
+ * that the transition explicitly allows in `alt`. Throws on anything else, so a
+ * routing bug can never move an application somewhere the table forbids.
+ */
+export function resolveTransitionTarget(t: Transition, requested?: Stage | null): Stage {
+  if (requested == null || requested === t.to) return t.to;
+  if (t.alt?.includes(requested)) return requested;
+  throw new Error(`Transition ${t.action} cannot route to ${requested}.`);
+}
+
+/**
+ * Actions that are NOT stage moves but are still gated by stage + role, so the
+ * server can authorise them through allowedActions like everything else.
+ */
+const STAGE_ACTIONS: readonly { action: string; stage: Stage; owner: string }[] = [
+  // The counsellor records a receipt received by WhatsApp/email (stage kept).
+  { action: 'record_payment', stage: 'fee_pending', owner: 'counsellor' },
+  // Finance rejects a receipt with a reason (stage kept; a new one can be uploaded).
+  { action: 'mismatch', stage: 'fee_pending', owner: 'accounts' },
+];
 
 /** Who the acting user is, for action/hold eligibility. */
 export interface ActorContext {
@@ -200,17 +291,20 @@ export interface ActorContext {
 function canActForOwner(owner: string, ctx: ActorContext): boolean {
   if (ctx.isAdmin) return true;
   if (owner === 'counsellor') return ctx.roleKey === 'counsellor' && ctx.isOwner;
-  return ctx.roleKey === owner;
+  return roleMatchesOwner(owner, ctx.roleKey);
 }
 
 /** Whether the actor may hold/resume at the current stage (owner role / TL+manager / Admin). */
 function canHold(stage: Stage, ctx: ActorContext): boolean {
   if (ctx.isAdmin) return true;
+  // Finance keeps the hold it had while verifying a receipt (e.g. waiting for a
+  // bank credit) now that a receipt sits in Payment Pending.
+  if (stage === 'fee_pending' && ctx.roleKey === 'accounts') return true;
   const owner = STAGE_OWNER[stage];
   if (owner === 'counsellor') {
     return (ctx.roleKey === 'counsellor' && ctx.isOwner) || ctx.isTeamViewer;
   }
-  return owner != null && ctx.roleKey === owner;
+  return owner != null && roleMatchesOwner(owner, ctx.roleKey);
 }
 
 /**
@@ -236,6 +330,12 @@ export function allowedActions(row: StageRow & { hold_at: Date | null }, ctx: Ac
     if (canActForOwner(t.owner, ctx)) actions.push(t.action);
   }
 
+  // Stage-gated actions that keep the stage (receipt recorded / rejected).
+  for (const a of STAGE_ACTIONS) {
+    if (a.stage !== stage) continue;
+    if (canActForOwner(a.owner, ctx)) actions.push(a.action);
+  }
+
   // Corrections to applicant fields. During counsellor review the OWNING
   // counsellor (or an Admin) may correct. Admins / Super Admins may ALSO correct
   // at any later non-terminal stage, so staff can fix a record after it leaves
@@ -246,8 +346,8 @@ export function allowedActions(row: StageRow & { hold_at: Date | null }, ctx: Ac
     actions.push('correct');
   }
 
-  // Student Affairs decision at stage 6 (approve runs the conversion saga).
-  if (stage === 'sa_verification' && (ctx.isAdmin || ctx.roleKey === 'student_affairs')) {
+  // Operations' Enroll Now at Verification Pending (approve runs the conversion saga).
+  if (stage === 'sa_verification' && (ctx.isAdmin || roleMatchesOwner('operations', ctx.roleKey))) {
     actions.push('approve');
   }
 

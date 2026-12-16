@@ -98,7 +98,7 @@ export function MagicLinkCard({ appId, stage }: MagicLinkCardProps) {
     <div className="rounded-2xl border border-border bg-surface p-5 shadow-card">
       <div className="mb-4 flex items-center justify-between">
         <h3 className="flex items-center gap-2 text-sm font-bold text-foreground">
-          <Link2 className="h-4 w-4 text-primary" /> Magic link
+          <Link2 className="h-4 w-4 text-primary" /> Application form
         </h3>
         {status?.progress && (
           <span className="text-xs font-semibold text-muted-foreground">
@@ -116,19 +116,20 @@ export function MagicLinkCard({ appId, stage }: MagicLinkCardProps) {
       )}
 
       <div className="mt-4 flex flex-wrap gap-2">
-        {stage === "lead_added" && (
-          <ActionBtn icon={<Send className="h-4 w-4" />} label="Send link" busy={busy} onClick={() => sendMutation.mutate(false)} primary />
+        {/* Payment-first: the form is sent only once Finance has verified the payment. */}
+        {stage === "paid" && (
+          <ActionBtn icon={<Send className="h-4 w-4" />} label="Send Application Form" busy={busy} onClick={() => sendMutation.mutate(false)} primary />
         )}
         {stage === "form_pending" && (
           <>
-            <ActionBtn icon={<RotateCcw className="h-4 w-4" />} label="Resend" busy={busy} onClick={() => sendMutation.mutate(true)} primary />
+            <ActionBtn icon={<RotateCcw className="h-4 w-4" />} label="Resend Application Form" busy={busy} onClick={() => sendMutation.mutate(true)} primary />
             {status?.active && (
               <ActionBtn icon={<Ban className="h-4 w-4" />} label="Revoke" busy={busy} onClick={() => setConfirm("revoke")} />
             )}
           </>
         )}
         {stage === "counsellor_review" && (
-          <ActionBtn icon={<RotateCcw className="h-4 w-4" />} label="Reopen for student" busy={busy} onClick={() => setReopenOpen(true)} />
+          <ActionBtn icon={<RotateCcw className="h-4 w-4" />} label="Return to student" busy={busy} onClick={() => setReopenOpen(true)} />
         )}
       </div>
 
@@ -148,9 +149,28 @@ export function MagicLinkCard({ appId, stage }: MagicLinkCardProps) {
   );
 }
 
+/** Before payment is verified the form cannot be sent yet. */
+const BEFORE_PAID = new Set(["lead_added", "fee_pending"]);
+
+/** Each send/resend creates a new link, so the newest link is the last send. */
+function lastSentAt(status: MagicLinkStatus): string | null {
+  let latest: string | null = null;
+  for (const h of status.history) {
+    if (!latest || new Date(h.created_at) > new Date(latest)) latest = h.created_at;
+  }
+  return latest;
+}
+
 function StatusBody({ status, stage }: { status: MagicLinkStatus | undefined; stage: string }) {
   if (!status) return null;
-  if (status.last_submitted_at && stage !== "form_pending" && stage !== "lead_added") {
+  if (BEFORE_PAID.has(stage)) {
+    return (
+      <p className="text-sm text-muted-foreground">
+        The application form can be sent once Finance has verified the payment (Paid).
+      </p>
+    );
+  }
+  if (status.last_submitted_at && stage !== "form_pending" && stage !== "paid") {
     return (
       <p className="inline-flex items-center gap-1.5 text-sm font-medium text-emerald-600 dark:text-emerald-400">
         <CheckCircle2 className="h-4 w-4" /> Form submitted {fmtRelative(status.last_submitted_at)}
@@ -159,13 +179,19 @@ function StatusBody({ status, stage }: { status: MagicLinkStatus | undefined; st
   }
   const active = status.active;
   if (!active) {
-    return <p className="text-sm text-muted-foreground">No active link. Send one to invite the student to fill the form.</p>;
+    return <p className="text-sm text-muted-foreground">No active link. Send the application form to invite the student.</p>;
   }
+  const sentAt = lastSentAt(status);
   return (
     <div className="space-y-1.5 text-sm">
       <p className="inline-flex items-center gap-1.5 text-foreground">
         <Mail className="h-4 w-4 text-muted-foreground" /> Sent to <span className="font-semibold">{active.sent_to ?? "—"}</span>
       </p>
+      {sentAt && (
+        <p className="inline-flex items-center gap-1.5 text-muted-foreground">
+          <Send className="h-3.5 w-3.5" /> Last sent {fmtDate(sentAt)}
+        </p>
+      )}
       <p className="inline-flex items-center gap-1.5 text-muted-foreground">
         <Clock className="h-3.5 w-3.5" /> Expires {fmtDate(active.expires_at)}
       </p>

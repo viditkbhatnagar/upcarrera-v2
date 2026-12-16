@@ -90,13 +90,15 @@ export class MagicLinkService {
     const scope = await this.assertOwnerOrAdmin(user, application);
     this.assertIssuable(application);
 
+    // Payment-first flow: the form is sent only after Finance has verified the
+    // payment (Paid), and resent while it is still Form Pending.
     const stage = effectiveStage(application);
-    if (stage !== 'lead_added' && stage !== 'form_pending') {
+    if (stage !== 'paid' && stage !== 'form_pending') {
       throw new ConflictException(
-        'A magic link can only be sent while the application is awaiting its form.',
+        'The application form can only be sent once the payment is verified (Paid).',
       );
     }
-    const firstSend = stage === 'lead_added';
+    const firstSend = stage === 'paid';
     const purpose = firstSend ? 'initial' : 'resend';
 
     return this.createAndSend({

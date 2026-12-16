@@ -21,15 +21,21 @@ import {
  * Stages (migration 002 — derived, never stored past `stage`).
  * ------------------------------------------------------------------ */
 
+// PAYMENT-FIRST order (developer note, 16 Dec 2026). Mirrors apps/api stages.ts:
+// Lead -> Payment Pending -> Paid -> Form Pending -> Form Submitted ->
+// Verification Pending -> Enrolled (or Rejected). The keys predate the re-order
+// and are kept; `fee_verification` is retired (the server reads it as fee_pending
+// and never returns it as an effective stage).
 export const STAGES = [
   "lead_added",
+  "fee_pending",
+  "paid",
   "form_pending",
   "counsellor_review",
-  "fee_pending",
-  "fee_verification",
   "sa_verification",
   "converted",
   "rejected",
+  "fee_verification",
 ] as const;
 
 export type Stage = (typeof STAGES)[number];
@@ -37,13 +43,14 @@ export type Stage = (typeof STAGES)[number];
 /** The derived stage number the UI shows (rejected is the terminal 0). */
 export const STAGE_NO: Readonly<Record<Stage, number>> = {
   lead_added: 1,
-  form_pending: 2,
-  counsellor_review: 3,
-  fee_pending: 4,
-  fee_verification: 5,
+  fee_pending: 2,
+  paid: 3,
+  form_pending: 4,
+  counsellor_review: 5,
   sa_verification: 6,
   converted: 7,
   rejected: 0,
+  fee_verification: 2,
 };
 
 /**
@@ -54,6 +61,7 @@ export const STAGE_NO: Readonly<Record<Stage, number>> = {
  * not as standalone action-bar buttons — see ACTION_META in stage-model.ts.
  */
 export type WorkflowAction =
+  | "send_plan"
   | "send_form"
   | "mark_form_received"
   | "accept"
@@ -346,6 +354,15 @@ export interface StageResult {
   change_id?: string;
 }
 
+/** Lead -> Payment Pending (Generate Payment Plan). */
+export const sendPlan = (id: number) =>
+  apiPost<StageResult>(`/applications/${id}/send-plan`);
+
+/**
+ * Paid -> Form Pending WITHOUT an email (Admin escape hatch). The counsellor's
+ * "Send Application Form" uses issueMagicLink (lib/api/magic-link.ts), which
+ * emails the Start Application link and makes the same move.
+ */
 export const sendForm = (id: number) =>
   apiPost<StageResult>(`/applications/${id}/send-form`);
 

@@ -13,12 +13,14 @@ import { cn } from "@/lib/utils";
 import { SortHead, useSort } from "@/components/counsellor/shared/sortable-head";
 import { PIPELINE_TAB_ROWS, useApplicationsByStage } from "./use-dashboard-data";
 
+// Payment-first order (developer note, 16 Dec 2026).
 const TABS: readonly { value: Stage; label: string }[] = [
   { value: "lead_added", label: "New Leads" },
-  { value: "counsellor_review", label: "Under Review" },
   { value: "fee_pending", label: "Payment Pending" },
+  { value: "paid", label: "Paid" },
   { value: "form_pending", label: "Form Pending" },
-  { value: "sa_verification", label: "Approval Waiting" },
+  { value: "counsellor_review", label: "Form Submitted" },
+  { value: "sa_verification", label: "Verification Pending" },
   { value: "converted", label: "Enrolled" },
 ];
 

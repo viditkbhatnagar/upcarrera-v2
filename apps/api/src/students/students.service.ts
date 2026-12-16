@@ -61,6 +61,14 @@ import { istYear } from '../workflow/ist-date';
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 20;
 
+/** Stages before the student submits the form, where the owner may edit directly. */
+const DIRECT_EDIT_STAGES: ReadonlySet<Stage> = new Set<Stage>([
+  'lead_added',
+  'fee_pending',
+  'paid',
+  'form_pending',
+]);
+
 /** admission_status value for a dropped-out student (legacy dropout pipeline). */
 const ADMISSION_STATUS_DROPOUT = 4;
 
@@ -2876,8 +2884,16 @@ export class StudentsService {
     if (opts.adminOnly) {
       throw new ForbiddenException('Only an administrator can perform this action.');
     }
+    // Direct edits are the OWNING counsellor's (or a team view's) — never a
+    // stage-scoped role. Finance/Operations can now SEE every application, so
+    // this keeps them read-only here, exactly as before they could see it.
+    if (scope.scope !== 'owners') {
+      throw new ForbiddenException('Only the counsellor can edit this application directly.');
+    }
+    // Editable until the student submits the form (payment-first order: Lead,
+    // Payment Pending, Paid, Form Pending). After that, corrections are audited.
     const eff = effectiveStage(application);
-    if (eff !== 'lead_added' && eff !== 'form_pending') {
+    if (!DIRECT_EDIT_STAGES.has(eff)) {
       throw new ForbiddenException(
         'This application can no longer be edited directly; use corrections or the stage actions.',
       );

@@ -56,8 +56,40 @@ describe('Application workflow (e2e)', () => {
     return u.id;
   }
 
-  /** Advance a fresh lead (stage lead_added) to counsellor_review: 1 -> 2 -> 3. */
+  let txnSeq = 0;
+  /** A transaction number unique across the run (txn refs are unique while active). */
+  const nextTxn = (label: string) => `${label}-${Date.now()}-${txnSeq++}`;
+
+  /** Lead -> Payment Pending: the counsellor sends the payment plan. */
+  async function sendPlan(token: string, appId: number): Promise<void> {
+    const res = await request(http)
+      .post(`/api/applications/${appId}/send-plan`)
+      .set(authHeader(token))
+      .send({});
+    expect(res.status).toBe(201);
+  }
+
+  /** The counsellor records a receipt and Finance verifies it (-> Paid). Returns the payment id. */
+  async function payAndVerify(token: string, appId: number, txnRef: string): Promise<number> {
+    const pay = await recordPayment(token, appId, txnRef);
+    expect(pay.status).toBe(201);
+    const verify = await request(http)
+      .post(`/api/application-payments/${pay.body.data.id}/verify`)
+      .set(authHeader(tokens.accounts))
+      .send({});
+    expect(verify.status).toBe(201);
+    return pay.body.data.id as number;
+  }
+
+  /**
+   * Advance a fresh lead to Form Submitted (counsellor_review) along the
+   * payment-first path: Lead -> Payment Pending -> Paid -> Form Pending -> Form
+   * Submitted. The student's submission is simulated with Admin's
+   * mark-form-received (the counsellor no longer has a manual "form received").
+   */
   async function advanceToReview(token: string, appId: number): Promise<void> {
+    await sendPlan(token, appId);
+    await payAndVerify(token, appId, nextTxn('UTR-REV'));
     const sent = await request(http)
       .post(`/api/applications/${appId}/send-form`)
       .set(authHeader(token))
@@ -65,15 +97,26 @@ describe('Application workflow (e2e)', () => {
     expect(sent.status).toBe(201);
     const received = await request(http)
       .post(`/api/applications/${appId}/mark-form-received`)
-      .set(authHeader(token))
+      .set(authHeader(tokens.superadmin))
       .send({});
     expect(received.status).toBe(201);
   }
 
-  /** Create a lead AND advance it to counsellor_review, for the stage-3+ cases. */
+  /** Create a lead AND advance it to Form Submitted (counsellor_review). */
   async function createAtReview(token: string, label: string): Promise<number> {
     const id = await createApplication(token, label);
     await advanceToReview(token, id);
+    return id;
+  }
+
+  /** Create a lead and take it all the way to Verification Pending (sa_verification). */
+  async function createAtVerification(token: string, label: string): Promise<number> {
+    const id = await createAtReview(token, label);
+    const confirm = await request(http)
+      .post(`/api/applications/${id}/accept`)
+      .set(authHeader(token))
+      .send({});
+    expect(confirm.status).toBe(201);
     return id;
   }
 
@@ -124,7 +167,7 @@ describe('Application workflow (e2e)', () => {
     // Resolve role ids through role_key (never hard-coded), as the app does.
     const roleRows = await prisma.user_role.findMany({
       where: {
-        role_key: { in: ['counsellor', 'accounts', 'student_affairs', 'telecaller', 'student'] },
+        role_key: { in: ['counsellor', 'accounts', 'student_affairs', 'operations', 'telecaller', 'student'] },
       },
       select: { id: true, role_key: true },
     });
@@ -138,6 +181,7 @@ describe('Application workflow (e2e)', () => {
     await mkStaff('counsellorB', roleId('counsellor'));
     await mkStaff('accounts', roleId('accounts'));
     await mkStaff('sa', roleId('student_affairs'));
+    await mkStaff('ops', roleId('operations')); // migration 009
     await mkStaff('telecaller', roleId('telecaller'));
     await mkStaff('student', roleId('student'));
   }, 30000);
@@ -167,62 +211,72 @@ describe('Application workflow (e2e)', () => {
 
   // ---- the happy-path walk, stages 3 -> 7 ----------------------------------
 
-  it('walks a lead from lead_added through counsellor review to a converted student with an STU number', async () => {
+  it('walks a lead payment-first: Lead -> Payment Pending -> Paid -> Form Pending -> Form Submitted -> Verification Pending -> Enrolled', async () => {
     const appId = await createApplication(tokens.counsellorA, 'Walk');
+    const post = (path: string, token: string, body: object = {}) =>
+      request(http).post(`/api/applications/${appId}/${path}`).set(authHeader(token)).send(body);
+    const stageOf = async (token = tokens.counsellorA) =>
+      (await detail(token, appId)).body.data.effective_stage;
 
-    // Stage 1 (lead_added) for a freshly created lead (CRITIQUE #3).
+    // AW01 Lead: the main action is the payment plan; the form is NOT offered yet.
     const d0 = await detail(tokens.counsellorA, appId);
     expect(d0.status).toBe(200);
     expect(d0.body.data.effective_stage).toBe('lead_added');
-    expect(d0.body.data.allowed_actions).toEqual(expect.arrayContaining(['send_form']));
+    expect(d0.body.data.allowed_actions).toContain('send_plan');
+    expect(d0.body.data.allowed_actions).not.toContain('send_form');
 
-    // 1 -> 2 send the form (interim manual move until the magic link lands).
-    const sent = await request(http)
-      .post(`/api/applications/${appId}/send-form`)
-      .set(authHeader(tokens.counsellorA))
-      .send({});
-    expect(sent.status).toBe(201);
-    expect((await detail(tokens.counsellorA, appId)).body.data.effective_stage).toBe('form_pending');
+    // AW08 Send Application Form is refused before Paid.
+    expect((await post('send-form', tokens.counsellorA)).status).toBe(403);
 
-    // 2 -> 3 mark the form received.
-    const received = await request(http)
-      .post(`/api/applications/${appId}/mark-form-received`)
-      .set(authHeader(tokens.counsellorA))
-      .send({});
-    expect(received.status).toBe(201);
-    const d3 = await detail(tokens.counsellorA, appId);
-    expect(d3.body.data.effective_stage).toBe('counsellor_review');
-    expect(d3.body.data.allowed_actions).toEqual(expect.arrayContaining(['accept']));
+    // AW02 Lead -> Payment Pending.
+    expect((await post('send-plan', tokens.counsellorA)).status).toBe(201);
+    expect(await stageOf()).toBe('fee_pending');
 
-    // 3 -> 4 accept.
-    const accept = await request(http)
-      .post(`/api/applications/${appId}/accept`)
-      .set(authHeader(tokens.counsellorA))
-      .send({});
-    expect(accept.status).toBe(201);
-    expect((await detail(tokens.counsellorA, appId)).body.data.effective_stage).toBe('fee_pending');
-
-    // 4 -> 5 record the registration fee (proof upload).
+    // AW05 the counsellor records a receipt: the stage does NOT move.
     const pay = await recordPayment(tokens.counsellorA, appId, 'UTR-WALK-001', 5000);
     expect(pay.status).toBe(201);
     const paymentId = pay.body.data.id as number;
-    expect((await detail(tokens.counsellorA, appId)).body.data.effective_stage).toBe('fee_verification');
+    expect(await stageOf()).toBe('fee_pending');
+    // ... and a second receipt cannot be stacked while Finance has the first.
+    expect((await recordPayment(tokens.counsellorA, appId, 'UTR-WALK-002')).status).toBe(409);
+    // ... and the counsellor cannot verify their own receipt (Paid is Finance-only).
+    const selfVerify = await request(http)
+      .post(`/api/application-payments/${paymentId}/verify`)
+      .set(authHeader(tokens.counsellorA))
+      .send({});
+    expect(selfVerify.status).toBe(403);
 
-    // 5 -> 6 Accounts verifies; the verified values mirror into the legacy columns.
+    // AW06 Finance verifies -> Paid; the verified values mirror into the legacy columns.
     const verify = await request(http)
       .post(`/api/application-payments/${paymentId}/verify`)
       .set(authHeader(tokens.accounts))
       .send({ bank_credit_date: todayIso, verify_note: 'seen on statement' });
     expect(verify.status).toBe(201);
-    expect((await detail(tokens.sa, appId)).body.data.effective_stage).toBe('sa_verification');
-
-    // The owner counsellor reads the fee tab (Accounts is now out of scope, since
-    // the application has already moved past fee_verification — that is correct).
+    expect(await stageOf()).toBe('paid');
     const payTab = await request(http)
       .get(`/api/applications/${appId}/payments`)
       .set(authHeader(tokens.counsellorA));
     expect(payTab.status).toBe(200);
     expect(payTab.body.data.legacy_fee.amount).toBe(5000);
+
+    // AW09 Paid -> Form Pending (Send Application Form).
+    expect((await detail(tokens.counsellorA, appId)).body.data.allowed_actions).toContain('send_form');
+    expect((await post('send-form', tokens.counsellorA)).status).toBe(201);
+    expect(await stageOf()).toBe('form_pending');
+
+    // Rule: no manual "form received" for the counsellor — the student submits.
+    expect((await post('mark-form-received', tokens.counsellorA)).status).toBe(403);
+    // AW10 the student submits (simulated by Admin's paper-form escape hatch).
+    expect((await post('mark-form-received', tokens.superadmin)).status).toBe(201);
+    const d5 = await detail(tokens.counsellorA, appId);
+    expect(d5.body.data.effective_stage).toBe('counsellor_review');
+    expect(d5.body.data.allowed_actions).toEqual(expect.arrayContaining(['accept', 'reopen']));
+
+    // AW11 Confirm & Forward -> Verification Pending (the payment is already verified).
+    const confirm = await post('accept', tokens.counsellorA);
+    expect(confirm.status).toBe(201);
+    expect(confirm.body.data.stage).toBe('sa_verification');
+    expect(await stageOf(tokens.sa)).toBe('sa_verification');
 
     // A document to review (uploaded by the form feature; inserted directly here).
     const doc = await prisma.application_document.create({
@@ -274,33 +328,54 @@ describe('Application workflow (e2e)', () => {
     expect(timeline.status).toBe(200);
     const events = timeline.body.data.items.map((i: { event: string }) => i.event);
     expect(events).toEqual(
-      expect.arrayContaining(['created', 'form_received', 'accepted', 'fee_verified', 'converted']),
+      expect.arrayContaining([
+        'created',
+        'payment_plan_sent',
+        'payment_recorded',
+        'fee_verified',
+        'form_sent',
+        'form_received',
+        'accepted',
+        'converted',
+      ]),
     );
   }, 30000);
 
   // ---- payment mismatch sends it back to the counsellor --------------------
 
-  it('a payment mismatch returns the application to fee_pending', async () => {
-    const appId = await createAtReview(tokens.counsellorA, 'Mismatch');
-    await request(http).post(`/api/applications/${appId}/accept`).set(authHeader(tokens.counsellorA)).send({});
+  it('AW07 Finance rejects a receipt with a required reason: stays Payment Pending, a new receipt can be uploaded', async () => {
+    const appId = await createApplication(tokens.counsellorA, 'Mismatch');
+    await sendPlan(tokens.counsellorA, appId);
     const pay = await recordPayment(tokens.counsellorA, appId, 'UTR-MM-001');
     expect(pay.status).toBe(201);
+    const mismatch = (reason: string) =>
+      request(http)
+        .post(`/api/application-payments/${pay.body.data.id}/mismatch`)
+        .set(authHeader(tokens.accounts))
+        .send({ reason });
 
-    const mm = await request(http)
-      .post(`/api/application-payments/${pay.body.data.id}/mismatch`)
-      .set(authHeader(tokens.accounts))
-      .send({ reason: 'Amount not received in bank' });
-    expect(mm.status).toBe(201);
+    // The reason is required — blank and whitespace-only are refused.
+    expect((await mismatch('')).status).toBe(400);
+    expect((await mismatch('   ')).status).toBe(400);
+
+    expect((await mismatch('Amount not received in bank')).status).toBe(201);
     expect((await detail(tokens.counsellorA, appId)).body.data.effective_stage).toBe('fee_pending');
+
+    // The reason is on the timeline for the counsellor.
+    const timeline = await request(http)
+      .get(`/api/applications/${appId}/timeline`)
+      .set(authHeader(tokens.counsellorA));
+    const rejected = timeline.body.data.items.find((i: { event: string }) => i.event === 'fee_mismatch');
+    expect(rejected?.reason).toBe('Amount not received in bank');
+
+    // A new receipt can be uploaded after the rejection (the same number is released).
+    expect((await recordPayment(tokens.counsellorA, appId, 'UTR-MM-001')).status).toBe(201);
   }, 30000);
 
-  // ---- send-back from Student Affairs --------------------------------------
+  // ---- send-back from the verification team ---------------------------------
 
-  it('Student Affairs can send an application back to counsellor review', async () => {
-    const appId = await createAtReview(tokens.counsellorA, 'SendBack');
-    await request(http).post(`/api/applications/${appId}/accept`).set(authHeader(tokens.counsellorA)).send({});
-    const pay = await recordPayment(tokens.counsellorA, appId, 'UTR-SB-001');
-    await request(http).post(`/api/application-payments/${pay.body.data.id}/verify`).set(authHeader(tokens.accounts)).send({});
+  it('the verification team can send an application back to the counsellor (Form Submitted)', async () => {
+    const appId = await createAtVerification(tokens.counsellorA, 'SendBack');
 
     const back = await request(http)
       .post(`/api/applications/${appId}/sa-review`)
@@ -308,6 +383,112 @@ describe('Application workflow (e2e)', () => {
       .send({ decision: 'send_back', reason: 'Please re-check the ID document' });
     expect(back.status).toBe(201);
     expect((await detail(tokens.counsellorA, appId)).body.data.effective_stage).toBe('counsellor_review');
+  }, 30000);
+
+  // ---- in-flight applications started under the OLD form-first order ---------
+  // No data migration runs; these prove old rows still finish correctly.
+
+  it('old-order application at Form Submitted with no payment: Confirm & Forward goes to Payment Pending, then Finance verify forwards it to Verification Pending', async () => {
+    const appId = await createApplication(tokens.counsellorA, 'InflightReview');
+    // Simulate a row that reached Form Submitted under the old order (form first, no fee yet).
+    await prisma.applications.update({
+      where: { application_id: appId },
+      data: { stage: 'counsellor_review' },
+    });
+
+    const confirm = await request(http)
+      .post(`/api/applications/${appId}/accept`)
+      .set(authHeader(tokens.counsellorA))
+      .send({});
+    expect(confirm.status).toBe(201);
+    expect(confirm.body.data.stage).toBe('fee_pending'); // no verified payment yet
+
+    const pay = await recordPayment(tokens.counsellorA, appId, 'UTR-INFLIGHT-1');
+    expect(pay.status).toBe(201);
+    const verify = await request(http)
+      .post(`/api/application-payments/${pay.body.data.id}/verify`)
+      .set(authHeader(tokens.accounts))
+      .send({});
+    expect(verify.status).toBe(201);
+    // The form is already confirmed, so it does NOT wait in Paid for a form again.
+    expect((await detail(tokens.ops, appId)).body.data.effective_stage).toBe('sa_verification');
+  }, 30000);
+
+  it('a legacy fee_verification row reads as Payment Pending and Finance verify forwards it to Verification Pending', async () => {
+    const appId = await createApplication(tokens.counsellorA, 'InflightFeeVerif');
+    await sendPlan(tokens.counsellorA, appId);
+    const pay = await recordPayment(tokens.counsellorA, appId, 'UTR-INFLIGHT-2');
+    expect(pay.status).toBe(201);
+    // Simulate the old order: the counsellor had confirmed the form ('accepted')
+    // before the fee, and the row still holds the retired fee_verification stage.
+    await prisma.application_stage_log.create({
+      data: {
+        application_id: appId,
+        event: 'accepted',
+        from_stage: 'counsellor_review',
+        to_stage: 'fee_pending',
+        actor_id: ids.counsellorA,
+        created_at: new Date(),
+      },
+    });
+    await prisma.applications.update({
+      where: { application_id: appId },
+      data: { stage: 'fee_verification' },
+    });
+
+    const d = await detail(tokens.accounts, appId);
+    expect(d.body.data.effective_stage).toBe('fee_pending');
+    expect(d.body.data.allowed_actions).toEqual(expect.arrayContaining(['verify', 'mismatch']));
+
+    const verify = await request(http)
+      .post(`/api/application-payments/${pay.body.data.id}/verify`)
+      .set(authHeader(tokens.accounts))
+      .send({});
+    expect(verify.status).toBe(201);
+    expect((await detail(tokens.ops, appId)).body.data.effective_stage).toBe('sa_verification');
+  }, 30000);
+
+  // ---- Operations / Finance visibility (see all, act on their own step) -------
+
+  it('Operations sees every application read-only and acts only at Verification Pending', async () => {
+    const leadId = await createApplication(tokens.counsellorA, 'OpsSeesLead');
+    const lead = await detail(tokens.ops, leadId);
+    expect(lead.status).toBe(200); // sees a Lead it does not own
+    expect(lead.body.data.allowed_actions).toEqual([]); // ... but cannot act
+    const edit = await request(http)
+      .patch(`/api/applications/${leadId}`)
+      .set(authHeader(tokens.ops))
+      .send({ address: 'Changed by ops' });
+    expect(edit.status).toBe(403); // ... nor edit it directly
+
+    const verifId = await createAtVerification(tokens.counsellorA, 'OpsEnrolls');
+    const d = await detail(tokens.ops, verifId);
+    expect(d.body.data.allowed_actions).toEqual(
+      expect.arrayContaining(['approve', 'reject', 'send_back']),
+    );
+    // Operations can reject with a reason (AW13).
+    const reject = await request(http)
+      .post(`/api/applications/${verifId}/sa-review`)
+      .set(authHeader(tokens.ops))
+      .send({ decision: 'reject', reason: 'Eligibility not met' });
+    expect(reject.status).toBe(201);
+    expect((await detail(tokens.ops, verifId)).body.data.effective_stage).toBe('rejected');
+  }, 30000);
+
+  it('Finance sees a Lead it does not own but cannot act on or edit it', async () => {
+    const leadId = await createApplication(tokens.counsellorA, 'FinanceSeesLead');
+    const d = await detail(tokens.accounts, leadId);
+    expect(d.status).toBe(200);
+    expect(d.body.data.allowed_actions).toEqual([]);
+    expect(
+      (await request(http).post(`/api/applications/${leadId}/send-plan`).set(authHeader(tokens.accounts)).send({}))
+        .status,
+    ).toBe(403);
+    const edit = await request(http)
+      .patch(`/api/applications/${leadId}`)
+      .set(authHeader(tokens.accounts))
+      .send({ address: 'Changed by finance' });
+    expect(edit.status).toBe(403);
   }, 30000);
 
   // ---- hold / resume --------------------------------------------------------
@@ -339,10 +520,10 @@ describe('Application workflow (e2e)', () => {
   // ---- duplicate transaction number ----------------------------------------
 
   it('rejects a duplicate transaction number with 409', async () => {
-    const app1 = await createAtReview(tokens.counsellorA, 'Dup1');
-    const app2 = await createAtReview(tokens.counsellorA, 'Dup2');
-    await request(http).post(`/api/applications/${app1}/accept`).set(authHeader(tokens.counsellorA)).send({});
-    await request(http).post(`/api/applications/${app2}/accept`).set(authHeader(tokens.counsellorA)).send({});
+    const app1 = await createApplication(tokens.counsellorA, 'Dup1');
+    const app2 = await createApplication(tokens.counsellorA, 'Dup2');
+    await sendPlan(tokens.counsellorA, app1);
+    await sendPlan(tokens.counsellorA, app2);
 
     const first = await recordPayment(tokens.counsellorA, app1, 'DUP-TXN-777');
     expect(first.status).toBe(201);
@@ -450,12 +631,9 @@ describe('Application workflow (e2e)', () => {
 
   // ---- CRITIQUE #5: stage-ownership of hold/resume + held-action refusal -----
 
-  it('a counsellor cannot hold an application at fee_verification (not its owner) -> 403', async () => {
-    const appId = await createAtReview(tokens.counsellorA, 'HoldFeeVerif');
-    await request(http).post(`/api/applications/${appId}/accept`).set(authHeader(tokens.counsellorA)).send({});
-    const pay = await recordPayment(tokens.counsellorA, appId, 'UTR-HOLD-FV-1');
-    expect(pay.status).toBe(201);
-    expect((await detail(tokens.counsellorA, appId)).body.data.effective_stage).toBe('fee_verification');
+  it('a counsellor cannot hold an application at Verification Pending (not their stage) -> 403', async () => {
+    const appId = await createAtVerification(tokens.counsellorA, 'HoldVerif');
+    expect((await detail(tokens.counsellorA, appId)).body.data.effective_stage).toBe('sa_verification');
 
     const tomorrow = new Date(Date.now() + 86400000).toISOString().slice(0, 10);
     const held = await request(http)
@@ -465,9 +643,9 @@ describe('Application workflow (e2e)', () => {
     expect(held.status).toBe(403);
   }, 30000);
 
-  it('a counsellor cannot resume a hold Accounts placed at fee_verification -> 403', async () => {
-    const appId = await createAtReview(tokens.counsellorA, 'ResumeFeeVerif');
-    await request(http).post(`/api/applications/${appId}/accept`).set(authHeader(tokens.counsellorA)).send({});
+  it('a counsellor cannot resume a hold Finance placed on a receipt; Finance can -> 403 / 201', async () => {
+    const appId = await createApplication(tokens.counsellorA, 'ResumeFinanceHold');
+    await sendPlan(tokens.counsellorA, appId);
     const pay = await recordPayment(tokens.counsellorA, appId, 'UTR-RESUME-FV-1');
     expect(pay.status).toBe(201);
 
@@ -483,6 +661,12 @@ describe('Application workflow (e2e)', () => {
       .set(authHeader(tokens.counsellorA))
       .send({});
     expect(counsellorResume.status).toBe(403);
+
+    const accountsResume = await request(http)
+      .post(`/api/applications/${appId}/resume`)
+      .set(authHeader(tokens.accounts))
+      .send({});
+    expect(accountsResume.status).toBe(201);
   }, 30000);
 
   it('an action on a held application is refused (409 resume first)', async () => {
@@ -504,10 +688,7 @@ describe('Application workflow (e2e)', () => {
   // ---- CRITIQUE #4: a send_back landing first makes a racing approve 409 -----
 
   it('a send_back before approve makes the approve 409 (stage/claim guard)', async () => {
-    const appId = await createAtReview(tokens.counsellorA, 'RaceConvert');
-    await request(http).post(`/api/applications/${appId}/accept`).set(authHeader(tokens.counsellorA)).send({});
-    const pay = await recordPayment(tokens.counsellorA, appId, 'UTR-RACE-001');
-    await request(http).post(`/api/application-payments/${pay.body.data.id}/verify`).set(authHeader(tokens.accounts)).send({});
+    const appId = await createAtVerification(tokens.counsellorA, 'RaceConvert');
     expect((await detail(tokens.sa, appId)).body.data.effective_stage).toBe('sa_verification');
 
     const back = await request(http)
@@ -529,10 +710,7 @@ describe('Application workflow (e2e)', () => {
   // ---- CRITIQUE #6: a zero-document application cannot be approved -----------
 
   it('approval requires a verified document: zero-document approve is 400, then converts once verified', async () => {
-    const appId = await createAtReview(tokens.counsellorA, 'ZeroDoc');
-    await request(http).post(`/api/applications/${appId}/accept`).set(authHeader(tokens.counsellorA)).send({});
-    const pay = await recordPayment(tokens.counsellorA, appId, 'UTR-ZERODOC-1');
-    await request(http).post(`/api/application-payments/${pay.body.data.id}/verify`).set(authHeader(tokens.accounts)).send({});
+    const appId = await createAtVerification(tokens.counsellorA, 'ZeroDoc');
     expect((await detail(tokens.sa, appId)).body.data.effective_stage).toBe('sa_verification');
 
     // No documents at all -> approval refused (400), application stays at sa_verification.

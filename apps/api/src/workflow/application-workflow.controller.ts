@@ -71,8 +71,20 @@ export class ApplicationWorkflowController {
 
   // ---- counsellor stage actions --------------------------------------------
 
-  // Early funnel (interim, owner/admin until the magic link lands): make stages
-  // 1-2 reachable by hand. lead_added -> form_pending -> counsellor_review.
+  // Lead -> Payment Pending: the counsellor sends the payment plan (the plan
+  // builder + plan email arrive behind this same action in the next phase).
+  @Post(':id/send-plan')
+  @RequirePermission('crm:applications.edit')
+  @ResponseMessage('Payment plan sent')
+  sendPlan(
+    @Param('id', ParseIntPipe) id: number,
+    @CurrentUser() user: AccessUser,
+  ) {
+    return this.workflow.sendPlan(id, user);
+  }
+
+  // Paid -> Form Pending without an email (Admin escape hatch; the counsellor's
+  // Send Application Form goes through the magic-link endpoint, which emails).
   @Post(':id/send-form')
   @RequirePermission('crm:applications.edit')
   @ResponseMessage('Form marked as sent')

@@ -127,10 +127,25 @@ describe('RecordAccessService.scopeFor (e2e)', () => {
     }
   });
 
-  it('accounts is scoped to the fee_verification stage', async () => {
+  it('accounts (Finance) sees every stage — via a stages scope, NEVER admin-level "all"', async () => {
     const scope = await scopeOf('accounts');
+    // 'all' is how the code recognises Admin; Finance must not get it.
     expect(scope.scope).toBe('stages');
-    if (scope.scope === 'stages') expect(scope.stages).toEqual(['fee_verification']);
+    if (scope.scope === 'stages') {
+      expect([...scope.stages].sort()).toEqual(
+        [
+          'lead_added',
+          'fee_pending',
+          'paid',
+          'form_pending',
+          'counsellor_review',
+          'sa_verification',
+          'converted',
+          'rejected',
+        ].sort(),
+      );
+      expect(scope.stages).not.toContain('fee_verification'); // retired alias
+    }
   });
 
   it('student affairs is scoped to sa_verification, converted and rejected', async () => {

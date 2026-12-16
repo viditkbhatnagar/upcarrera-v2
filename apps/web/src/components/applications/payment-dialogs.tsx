@@ -52,7 +52,8 @@ function errorMessage(err: unknown, fallback: string): string {
 }
 
 /* ------------------------------------------------------------------ *
- * Record registration fee (counsellor, fee_pending → fee_verification).
+ * Record a payment receipt (counsellor). The stage stays Payment Pending
+ * ("Receipt submitted – awaiting verification") until Finance verifies it.
  * ------------------------------------------------------------------ */
 
 interface RecordPaymentDrawerProps {
@@ -125,7 +126,7 @@ export function RecordPaymentDrawer({
       );
     },
     onSuccess: () => {
-      toast.success("Registration fee recorded. It is now with Accounts for verification.");
+      toast.success("Receipt recorded. It is now with Finance for verification.");
       onOpenChange(false);
       onSuccess();
     },
@@ -154,7 +155,7 @@ export function RecordPaymentDrawer({
           <DrawerHeader className="px-0">
             <DrawerTitle>Record registration fee</DrawerTitle>
             <DrawerDescription>
-              Attach the payment proof. Accounts verifies it before the application moves on.
+              Attach the payment receipt. Finance verifies it before the application becomes Paid.
             </DrawerDescription>
           </DrawerHeader>
 
@@ -290,7 +291,8 @@ export function RecordPaymentDrawer({
 }
 
 /* ------------------------------------------------------------------ *
- * Verify payment (Accounts, fee_verification → sa_verification).
+ * Verify payment (Finance). Payment Pending → Paid (or straight to Verification
+ * Pending for an application whose form was already confirmed under the old order).
  * ------------------------------------------------------------------ */
 
 interface VerifyPaymentDialogProps {
@@ -325,7 +327,7 @@ export function VerifyPaymentDialog({
       });
     },
     onSuccess: () => {
-      toast.success("Payment verified. The application moves to Student Affairs.");
+      toast.success("Payment verified. The application is now Paid.");
       onOpenChange(false);
       onSuccess();
     },
@@ -378,7 +380,7 @@ export function VerifyPaymentDialog({
 }
 
 /* ------------------------------------------------------------------ *
- * Flag a mismatch (Accounts, fee_verification → fee_pending).
+ * Reject a receipt (Finance). The stage stays Payment Pending; a reason is required.
  * ------------------------------------------------------------------ */
 
 interface MismatchDialogProps {
@@ -406,21 +408,21 @@ export function MismatchDialog({
       return mismatchPayment(paymentId, reason.trim());
     },
     onSuccess: () => {
-      toast.success("Marked as a mismatch. The counsellor can re-record the fee.");
+      toast.success("Receipt rejected. The counsellor can record a new one.");
       onOpenChange(false);
       onSuccess();
     },
-    onError: (err) => toast.error(errorMessage(err, "Could not flag the mismatch.")),
+    onError: (err) => toast.error(errorMessage(err, "Could not reject the receipt.")),
   });
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Flag a mismatch</DialogTitle>
+          <DialogTitle>Reject receipt</DialogTitle>
           <DialogDescription>
-            The entry returns to the counsellor as Registration Fee and its transaction
-            number is released for re-entry.
+            The application stays in Payment Pending and the counsellor sees your reason.
+            The transaction number is released so a corrected receipt can be recorded.
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-1.5 py-2">
@@ -445,7 +447,7 @@ export function MismatchDialog({
             disabled={reason.trim() === "" || mutation.isPending}
           >
             {mutation.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
-            Flag mismatch
+            Reject receipt
           </Button>
         </DialogFooter>
       </DialogContent>

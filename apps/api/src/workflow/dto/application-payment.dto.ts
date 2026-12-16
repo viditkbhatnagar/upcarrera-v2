@@ -3,6 +3,7 @@ import {
   IsDateString,
   IsIn,
   IsInt,
+  IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
@@ -65,7 +66,9 @@ export class VerifyPaymentDto {
 
 /** POST /application-payments/:id/mismatch — Accounts rejects a pending entry. */
 export class MismatchPaymentDto {
+  // Spec: rejecting a receipt REQUIRES a reason (the counsellor is told why).
   @IsString()
+  @IsNotEmpty({ message: 'A reason is required to reject a receipt.' })
   @MaxLength(500)
   reason!: string;
 }

@@ -15,7 +15,7 @@ import { EmailTemplatesService } from '../integrations/email-templates.service';
 import { AuditService } from './audit.service';
 import { RecordAccessService, AccessUser } from './record-access.service';
 import { StageEngineService, StageActor } from './stage-engine.service';
-import { canonicalCourseLevel, effectiveStage, effectiveStageWhere } from './stages';
+import { canonicalCourseLevel, effectiveStage, effectiveStageWhere, roleMatchesOwner } from './stages';
 import { ProgramReferenceService } from '../applicant/program-reference.service';
 import { istDateTime } from './email-vars';
 import { ReviewDocumentDto, SaReviewDto } from './dto/workflow-action.dto';
@@ -52,14 +52,15 @@ export class SaReviewService {
   ) {
     const application = await this.loadApplication(applicationId);
     if (effectiveStage(application) !== 'sa_verification') {
-      throw new ConflictException('Documents can only be reviewed during Student Affairs verification.');
+      throw new ConflictException('Documents can only be reviewed during Verification Pending.');
     }
     this.assertNotOnHold(application); // CRITIQUE #5: no review on a held application
-    // CRITIQUE #5: stage-ownership, not just the review slug. Only Student Affairs
-    // (the sa_verification owner) or an Admin may record a document verdict.
+    // CRITIQUE #5: stage-ownership, not just the review slug. Only the
+    // Verification Pending owner (Operations; Student Affairs during the
+    // hand-over — see stages.ts OWNER_ROLES) or an Admin may record a verdict.
     const reviewScope = await this.access.scopeFor(user);
-    if (reviewScope.scope !== 'all' && reviewScope.roleKey !== 'student_affairs') {
-      throw new ForbiddenException('Only Student Affairs can review documents.');
+    if (reviewScope.scope !== 'all' && !roleMatchesOwner('operations', reviewScope.roleKey)) {
+      throw new ForbiddenException('Only the admission team can review documents.');
     }
     if (dto.status === 'rejected' && !dto.reason?.trim()) {
       throw new BadRequestException('A reason is required to reject a document');

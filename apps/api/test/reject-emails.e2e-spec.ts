@@ -71,11 +71,19 @@ describe('Reject + mismatch emails (e2e)', () => {
     return id;
   }
 
+  /** Payment-first flow: Lead -> Payment Pending (the counsellor sends the plan). */
   async function advanceToFeePending(appId: number): Promise<void> {
-    await request(http).post(`/api/applications/${appId}/send-form`).set(authHeader(tokens.counsellor)).send({});
-    await request(http).post(`/api/applications/${appId}/mark-form-received`).set(authHeader(tokens.counsellor)).send({});
-    const accept = await request(http).post(`/api/applications/${appId}/accept`).set(authHeader(tokens.counsellor)).send({});
-    expect(accept.status).toBe(201);
+    const plan = await request(http).post(`/api/applications/${appId}/send-plan`).set(authHeader(tokens.counsellor)).send({});
+    expect(plan.status).toBe(201);
+  }
+
+  /** From Paid: send the form, the student submits (Admin stand-in), Confirm & Forward. */
+  async function advancePaidToVerification(appId: number): Promise<void> {
+    const post = (path: string, token: string) =>
+      request(http).post(`/api/applications/${appId}/${path}`).set(authHeader(token)).send({});
+    expect((await post('send-form', tokens.counsellor)).status).toBe(201);
+    expect((await post('mark-form-received', tokens.superadmin)).status).toBe(201);
+    expect((await post('accept', tokens.counsellor)).status).toBe(201);
   }
 
   function recordPayment(appId: number, txnRef: string, amount: number) {
@@ -170,6 +178,7 @@ describe('Reject + mismatch emails (e2e)', () => {
       .set(authHeader(tokens.accounts))
       .send({ bank_credit_date: todayIso });
     expect(verify.status).toBe(201);
+    await advancePaidToVerification(appId);
 
     sendSpy.mockClear();
     const evil = '<script>alert(1)</script> documents illegible';

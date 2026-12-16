@@ -122,13 +122,16 @@ describe('WS6 Master Settings (e2e)', () => {
     return id;
   }
 
-  /** Drive a fresh lead all the way to sa_verification (stages 1 -> 6). */
-  async function driveToSaVerification(appId: number): Promise<void> {
+  /**
+   * Drive a fresh lead to Form Submitted (counsellor_review) along the
+   * payment-first path: Lead -> Payment Pending -> Paid -> Form Pending -> Form
+   * Submitted. The student's submission is simulated with the Super Admin's
+   * mark-form-received (counsellors no longer have a manual "form received").
+   */
+  async function driveToFormSubmitted(appId: number): Promise<void> {
     const post = (path: string, token: string) =>
       request(http).post(`/api/applications/${appId}/${path}`).set(authHeader(token)).send({});
-    expect((await post('send-form', tokens.counsellor)).status).toBe(201);
-    expect((await post('mark-form-received', tokens.counsellor)).status).toBe(201);
-    expect((await post('accept', tokens.counsellor)).status).toBe(201);
+    expect((await post('send-plan', tokens.counsellor)).status).toBe(201);
 
     const pay = await request(http)
       .post(`/api/applications/${appId}/payments`)
@@ -147,6 +150,19 @@ describe('WS6 Master Settings (e2e)', () => {
       .set(authHeader(tokens.accounts))
       .send({ bank_credit_date: todayIso, verify_note: 'seen on statement' });
     expect(verify.status).toBe(201);
+
+    expect((await post('send-form', tokens.counsellor)).status).toBe(201);
+    expect((await post('mark-form-received', tokens.superadmin)).status).toBe(201);
+  }
+
+  /** Drive a fresh lead all the way to Verification Pending (sa_verification). */
+  async function driveToSaVerification(appId: number): Promise<void> {
+    await driveToFormSubmitted(appId);
+    const confirm = await request(http)
+      .post(`/api/applications/${appId}/accept`)
+      .set(authHeader(tokens.counsellor))
+      .send({});
+    expect(confirm.status).toBe(201);
 
     const detail = await request(http)
       .get(`/api/applications/${appId}`)
@@ -536,10 +552,7 @@ describe('WS6 Master Settings (e2e)', () => {
 
       const appId = await createApplication('elig', courseElig);
       // Drive lead -> counsellor_review so the staff 'correct' action is allowed (LOW 8).
-      const advance = (path: string) =>
-        request(http).post(`/api/applications/${appId}/${path}`).set(authHeader(tokens.counsellor)).send({});
-      expect((await advance('send-form')).status).toBe(201);
-      expect((await advance('mark-form-received')).status).toBe(201);
+      await driveToFormSubmitted(appId);
 
       // The staff read is non-creating (LOW 8): row_version is 0 with no form row yet.
       const read0 = await request(http).get(`/api/applications/${appId}/form`).set(authHeader(tokens.admin));

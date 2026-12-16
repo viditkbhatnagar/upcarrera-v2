@@ -18,13 +18,16 @@ import { STAGES, STAGE_NO, type Stage, type WorkflowAction } from "@/lib/api/app
 export { STAGES, STAGE_NO };
 export type { Stage, WorkflowAction };
 
-/** The seven forward stages the stepper walks through (rejected is an off-ramp). */
+/**
+ * The seven forward stages the stepper walks through, PAYMENT-FIRST (rejected is
+ * an off-ramp; fee_verification is a retired alias of fee_pending and never shown).
+ */
 export const PIPELINE_STAGES: Stage[] = [
   "lead_added",
+  "fee_pending",
+  "paid",
   "form_pending",
   "counsellor_review",
-  "fee_pending",
-  "fee_verification",
   "sa_verification",
   "converted",
 ];
@@ -45,16 +48,36 @@ export const STAGE_META: Readonly<Record<Stage, StageMeta>> = {
   lead_added: {
     key: "lead_added",
     no: 1,
-    label: "Lead Added",
+    label: "Lead",
     short: "New lead captured",
     icon: UserPlus,
     badge:
       "bg-sky-100 text-sky-700 ring-sky-200 dark:bg-sky-500/15 dark:text-sky-300 dark:ring-sky-500/30",
     dot: "bg-sky-500",
   },
+  fee_pending: {
+    key: "fee_pending",
+    no: 2,
+    label: "Payment Pending",
+    short: "Awaiting the payment receipt",
+    icon: Wallet,
+    badge:
+      "bg-orange-100 text-orange-700 ring-orange-200 dark:bg-orange-500/15 dark:text-orange-300 dark:ring-orange-500/30",
+    dot: "bg-orange-500",
+  },
+  paid: {
+    key: "paid",
+    no: 3,
+    label: "Paid",
+    short: "Payment verified by Finance",
+    icon: BadgeCheck,
+    badge:
+      "bg-cyan-100 text-cyan-700 ring-cyan-200 dark:bg-cyan-500/15 dark:text-cyan-300 dark:ring-cyan-500/30",
+    dot: "bg-cyan-500",
+  },
   form_pending: {
     key: "form_pending",
-    no: 2,
+    no: 4,
     label: "Form Pending",
     short: "Awaiting the student form",
     icon: Send,
@@ -64,39 +87,31 @@ export const STAGE_META: Readonly<Record<Stage, StageMeta>> = {
   },
   counsellor_review: {
     key: "counsellor_review",
-    no: 3,
-    label: "Counsellor Review",
-    short: "Counsellor verifying details",
+    no: 5,
+    label: "Form Submitted",
+    short: "Counsellor reviewing the form",
     icon: ClipboardCheck,
     badge:
       "bg-amber-100 text-amber-700 ring-amber-200 dark:bg-amber-500/15 dark:text-amber-300 dark:ring-amber-500/30",
     dot: "bg-amber-500",
   },
-  fee_pending: {
-    key: "fee_pending",
-    no: 4,
-    label: "Registration Fee",
-    short: "Awaiting the registration fee",
+  // Retired alias of fee_pending: the server never returns it as an effective
+  // stage; kept so every Stage key has metadata.
+  fee_verification: {
+    key: "fee_verification",
+    no: 2,
+    label: "Payment Pending",
+    short: "Awaiting the payment receipt",
     icon: Wallet,
     badge:
       "bg-orange-100 text-orange-700 ring-orange-200 dark:bg-orange-500/15 dark:text-orange-300 dark:ring-orange-500/30",
     dot: "bg-orange-500",
   },
-  fee_verification: {
-    key: "fee_verification",
-    no: 5,
-    label: "Fee Verification",
-    short: "Accounts verifying the fee",
-    icon: BadgeCheck,
-    badge:
-      "bg-cyan-100 text-cyan-700 ring-cyan-200 dark:bg-cyan-500/15 dark:text-cyan-300 dark:ring-cyan-500/30",
-    dot: "bg-cyan-500",
-  },
   sa_verification: {
     key: "sa_verification",
     no: 6,
-    label: "SA Verification",
-    short: "Student Affairs review",
+    label: "Verification Pending",
+    short: "With the admission team for verification",
     icon: ShieldCheck,
     badge:
       "bg-indigo-100 text-indigo-700 ring-indigo-200 dark:bg-indigo-500/15 dark:text-indigo-300 dark:ring-indigo-500/30",
@@ -105,7 +120,7 @@ export const STAGE_META: Readonly<Record<Stage, StageMeta>> = {
   converted: {
     key: "converted",
     no: 7,
-    label: "Converted",
+    label: "Enrolled",
     short: "Enrolled as a student",
     icon: GraduationCap,
     badge:
@@ -143,21 +158,23 @@ export interface ActionMeta {
 }
 
 // `send_back` and `reject` are deliberately absent: the server emits them at
-// `sa_verification` alongside `approve`, but all three Student-Affairs decisions are
-// taken inside the SA review dialog (opened by the single `approve` button), so they
-// are never rendered as standalone action-bar buttons. Being a Partial map, their
-// omission simply keeps them out of the bar (StageActionBar filters by ACTION_META).
+// `sa_verification` alongside `approve`, but all three verification decisions are
+// taken inside the review dialog (opened by the single Enroll Now button), so they
+// are never rendered as standalone action-bar buttons. `mark_form_received` is
+// absent too: the STUDENT submitting the form moves the stage (the server only
+// offers it to Admin as a paper-form escape hatch, used through the API).
+// Being a Partial map, an omission keeps the action out of the bar.
 export const ACTION_META: Partial<Record<WorkflowAction, ActionMeta>> = {
-  send_form: { label: "Send form", tone: "primary", icon: Send },
-  mark_form_received: { label: "Mark form received", tone: "primary", icon: ClipboardCheck },
-  accept: { label: "Accept application", tone: "primary", icon: BadgeCheck },
-  reopen: { label: "Reopen", tone: "default", icon: Send },
-  record_payment: { label: "Record registration fee", tone: "primary", icon: Wallet },
+  send_plan: { label: "Generate Payment Plan", tone: "primary", icon: Wallet },
+  send_form: { label: "Send Application Form", tone: "primary", icon: Send },
+  accept: { label: "Confirm & Forward", tone: "primary", icon: BadgeCheck },
+  reopen: { label: "Return to student", tone: "default", icon: Send },
+  record_payment: { label: "Record Payment", tone: "primary", icon: Wallet },
   verify: { label: "Verify payment", tone: "primary", icon: BadgeCheck },
-  mismatch: { label: "Flag mismatch", tone: "destructive", icon: XCircle },
+  mismatch: { label: "Reject receipt", tone: "destructive", icon: XCircle },
   hold: { label: "Put on hold", tone: "default", icon: ClipboardCheck },
   resume: { label: "Resume", tone: "primary", icon: Send },
-  approve: { label: "Student Affairs review", tone: "primary", icon: ShieldCheck },
+  approve: { label: "Enroll Now", tone: "primary", icon: ShieldCheck },
   convert: { label: "Convert to student", tone: "primary", icon: GraduationCap },
 };
 
