@@ -17,6 +17,7 @@ import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as ResourcesRouteImport } from './routes/resources'
 import { Route as ReportsRouteImport } from './routes/reports'
 import { Route as PaymentsRouteImport } from './routes/payments'
+import { Route as PayRouteImport } from './routes/pay'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as FeesRouteImport } from './routes/fees'
 import { Route as EnrollmentRouteImport } from './routes/enrollment'
@@ -111,6 +112,11 @@ const ReportsRoute = ReportsRouteImport.update({
 const PaymentsRoute = PaymentsRouteImport.update({
   id: '/payments',
   path: '/payments',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PayRoute = PayRouteImport.update({
+  id: '/pay',
+  path: '/pay',
   getParentRoute: () => rootRouteImport,
 } as any)
 const LoginRoute = LoginRouteImport.update({
@@ -414,6 +420,7 @@ export interface FileRoutesByFullPath {
   '/enrollment': typeof EnrollmentRouteWithChildren
   '/fees': typeof FeesRouteWithChildren
   '/login': typeof LoginRoute
+  '/pay': typeof PayRoute
   '/payments': typeof PaymentsRoute
   '/reports': typeof ReportsRoute
   '/resources': typeof ResourcesRoute
@@ -475,6 +482,7 @@ export interface FileRoutesByTo {
   '/commissions': typeof CommissionsRoute
   '/dashboard': typeof DashboardRoute
   '/login': typeof LoginRoute
+  '/pay': typeof PayRoute
   '/payments': typeof PaymentsRoute
   '/reports': typeof ReportsRoute
   '/resources': typeof ResourcesRoute
@@ -537,6 +545,7 @@ export interface FileRoutesById {
   '/enrollment': typeof EnrollmentRouteWithChildren
   '/fees': typeof FeesRouteWithChildren
   '/login': typeof LoginRoute
+  '/pay': typeof PayRoute
   '/payments': typeof PaymentsRoute
   '/reports': typeof ReportsRoute
   '/resources': typeof ResourcesRoute
@@ -604,6 +613,7 @@ export interface FileRouteTypes {
     | '/enrollment'
     | '/fees'
     | '/login'
+    | '/pay'
     | '/payments'
     | '/reports'
     | '/resources'
@@ -665,6 +675,7 @@ export interface FileRouteTypes {
     | '/commissions'
     | '/dashboard'
     | '/login'
+    | '/pay'
     | '/payments'
     | '/reports'
     | '/resources'
@@ -726,6 +737,7 @@ export interface FileRouteTypes {
     | '/enrollment'
     | '/fees'
     | '/login'
+    | '/pay'
     | '/payments'
     | '/reports'
     | '/resources'
@@ -792,6 +804,7 @@ export interface RootRouteChildren {
   EnrollmentRoute: typeof EnrollmentRouteWithChildren
   FeesRoute: typeof FeesRouteWithChildren
   LoginRoute: typeof LoginRoute
+  PayRoute: typeof PayRoute
   PaymentsRoute: typeof PaymentsRoute
   ReportsRoute: typeof ReportsRoute
   ResourcesRoute: typeof ResourcesRoute
@@ -860,6 +873,13 @@ declare module '@tanstack/react-router' {
       path: '/payments'
       fullPath: '/payments'
       preLoaderRoute: typeof PaymentsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/pay': {
+      id: '/pay'
+      path: '/pay'
+      fullPath: '/pay'
+      preLoaderRoute: typeof PayRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/login': {
@@ -1423,6 +1443,7 @@ const rootRouteChildren: RootRouteChildren = {
   EnrollmentRoute: EnrollmentRouteWithChildren,
   FeesRoute: FeesRouteWithChildren,
   LoginRoute: LoginRoute,
+  PayRoute: PayRoute,
   PaymentsRoute: PaymentsRoute,
   ReportsRoute: ReportsRoute,
   ResourcesRoute: ResourcesRoute,

@@ -16,6 +16,7 @@ import {
   RefreshCcw,
   SearchX,
   User,
+  XCircle,
 } from "lucide-react";
 import { ApiError } from "@/lib/api";
 import {
@@ -27,7 +28,9 @@ import {
 } from "@/lib/api/applications";
 import {
   CONFIRM_COPY,
+  confirmSuccessMessage,
   isConfirmAction,
+  PLAN_ACTIONS,
   runConfirmAction,
   type ConfirmAction,
 } from "@/components/applications/stage-confirm";
@@ -44,6 +47,8 @@ import { ApplicationFormTab } from "@/components/applications/application-form-t
 import { DocumentsTab } from "@/components/applications/documents-tab";
 import { RegistrationFeeTab } from "@/components/applications/registration-fee-tab";
 import { TimelineTab } from "@/components/applications/timeline-tab";
+import { PaymentPlanCard, PaymentPlanDialog, usePaymentPlan } from "@/components/applications/payment-plan";
+import { DownloadFormButton, hasSubmittedForm } from "@/components/applications/download-form-button";
 import { EditApplicationDialog } from "@/components/applications/edit-application-dialog";
 import {
   ConfirmDialog,
@@ -61,7 +66,7 @@ import { dash, formatDate, initials } from "@/components/applications/detail-ui"
 import { Field, Section, StatePanel } from "@/components/counsellor/shared/info";
 import { StageBadge } from "@/components/counsellor/shared/stage-badge";
 
-type DialogKind = "reopen" | "hold" | "resume" | "sa" | "verify" | "mismatch" | "record" | null;
+type DialogKind = "reopen" | "hold" | "resume" | "sa" | "verify" | "mismatch" | "record" | "plan" | null;
 
 function numericId(param: string): number | null {
   if (!/^\d+$/.test(param)) return null;
@@ -96,6 +101,7 @@ export function CounsellorApplicationDetail({ appId }: { appId: string }) {
     queryFn: () => getPayments(id as number),
     enabled: id != null && !!app,
   });
+  const planQuery = usePaymentPlan(id ?? 0, id != null && !!app);
 
   const [dialog, setDialog] = useState<DialogKind>(null);
   const [confirm, setConfirm] = useState<ConfirmAction | null>(null);
@@ -109,6 +115,7 @@ export function CounsellorApplicationDetail({ appId }: { appId: string }) {
     qc.invalidateQueries({ queryKey: applicationKeys.timeline(id) });
     qc.invalidateQueries({ queryKey: applicationKeys.documents(id) });
     qc.invalidateQueries({ queryKey: applicationKeys.payments(id) });
+    qc.invalidateQueries({ queryKey: applicationKeys.paymentPlan(id) });
     qc.invalidateQueries({ queryKey: applicationKeys.list });
     qc.invalidateQueries({ queryKey: applicationKeys.queue });
   };
@@ -118,8 +125,8 @@ export function CounsellorApplicationDetail({ appId }: { appId: string }) {
       if (id == null) throw new ApiError("Invalid application.", 400);
       return runConfirmAction(action, id);
     },
-    onSuccess: () => {
-      toast.success("Done.");
+    onSuccess: (result) => {
+      toast.success(confirmSuccessMessage(result));
       setConfirm(null);
       invalidateAll();
     },
@@ -154,7 +161,8 @@ export function CounsellorApplicationDetail({ appId }: { appId: string }) {
         setDialog("record");
         return;
       default:
-        if (isConfirmAction(action)) setConfirm(action);
+        if (PLAN_ACTIONS.includes(action)) setDialog("plan");
+        else if (isConfirmAction(action)) setConfirm(action);
         return;
     }
   };
@@ -216,6 +224,12 @@ export function CounsellorApplicationDetail({ appId }: { appId: string }) {
   // magic-link invite card and stop showing a counting "days in stage".
   const terminal = rejected || stage === "converted";
   const currentIdx = rejected ? -1 : PIPELINE_STAGES.indexOf(stage);
+  // A rejected application keeps the stages it actually reached (green) and marks
+  // the furthest one as where it was rejected (red), instead of blanking the bar.
+  const passed = new Set(app.passed_stages ?? []);
+  const rejectedAtIdx = rejected
+    ? PIPELINE_STAGES.reduce((acc, s, i) => (passed.has(s) ? i : acc), -1)
+    : -1;
   // Application/Documents from Payment Pending on (an old-order application can
   // already hold a submitted form there); the tabs explain when nothing is in yet.
   const showForm = stage !== "lead_added" || rejected;
@@ -258,6 +272,7 @@ export function CounsellorApplicationDetail({ appId }: { appId: string }) {
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {hasSubmittedForm(app) && <DownloadFormButton appId={app.application_id} fileName={displayId(app)} />}
             <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setEditOpen(true)}>
               <Pencil className="h-4 w-4" /> Edit
             </Button>
@@ -274,7 +289,8 @@ export function CounsellorApplicationDetail({ appId }: { appId: string }) {
           </p>
           <div className="flex items-center gap-1 overflow-x-auto pb-1">
             {PIPELINE_STAGES.map((s, i) => {
-              const done = i < currentIdx;
+              const rejectedHere = rejected && i === rejectedAtIdx;
+              const done = rejected ? passed.has(s) && !rejectedHere : i < currentIdx;
               const active = i === currentIdx;
               return (
                 <div key={s} className="flex items-center flex-1 min-w-fit">
@@ -284,10 +300,17 @@ export function CounsellorApplicationDetail({ appId }: { appId: string }) {
                         "h-7 w-7 rounded-full flex items-center justify-center text-[11px] font-semibold border-2",
                         done && "bg-success text-success-foreground border-success",
                         active && "bg-primary text-primary-foreground border-primary ring-4 ring-primary-soft",
-                        !done && !active && "bg-card text-muted-foreground border-border",
+                        rejectedHere && "bg-destructive text-destructive-foreground border-destructive",
+                        !done && !active && !rejectedHere && "bg-card text-muted-foreground border-border",
                       )}
                     >
-                      {done ? <CheckCircle2 className="h-3.5 w-3.5" /> : i + 1}
+                      {rejectedHere ? (
+                        <XCircle className="h-3.5 w-3.5" aria-label="Rejected at this stage" />
+                      ) : done ? (
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                      ) : (
+                        i + 1
+                      )}
                     </div>
                     <span
                       className={cn(
@@ -363,7 +386,8 @@ export function CounsellorApplicationDetail({ appId }: { appId: string }) {
           )}
         </TabsContent>
 
-        <TabsContent value="payment" className="mt-4">
+        <TabsContent value="payment" className="mt-4 space-y-4">
+          <PaymentPlanCard plan={planQuery.data} />
           <RegistrationFeeTab
             payments={paymentsQuery.data?.items ?? []}
             legacyFee={paymentsQuery.data?.legacy_fee ?? null}
@@ -415,6 +439,13 @@ export function CounsellorApplicationDetail({ appId }: { appId: string }) {
         expectedAmount={null}
         onOpenChange={(o) => setDialog(o ? "record" : null)}
         onSuccess={invalidateAll}
+      />
+      <PaymentPlanDialog
+        appId={app.application_id}
+        open={dialog === "plan"}
+        onOpenChange={(o) => setDialog(o ? "plan" : null)}
+        existing={planQuery.data}
+        onSaved={invalidateAll}
       />
       <VerifyPaymentDialog paymentId={pendingPaymentId} open={dialog === "verify"} onOpenChange={(o) => setDialog(o ? "verify" : null)} onSuccess={invalidateAll} />
       <MismatchDialog paymentId={pendingPaymentId} open={dialog === "mismatch"} onOpenChange={(o) => setDialog(o ? "mismatch" : null)} onSuccess={invalidateAll} />

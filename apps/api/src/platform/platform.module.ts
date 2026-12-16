@@ -3,6 +3,7 @@ import { PlatformController } from './platform.controller';
 import { PlatformService } from './platform.service';
 import { WorkflowCoreModule } from '../workflow/workflow-core.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
+import { FilesModule } from '../files/files.module';
 
 /**
  * Platform administration module: users admin, roles, permissions,
@@ -12,7 +13,7 @@ import { IntegrationsModule } from '../integrations/integrations.module';
  * (UserStateService comes from the @Global CommonModule).
  */
 @Module({
-  imports: [WorkflowCoreModule, IntegrationsModule],
+  imports: [WorkflowCoreModule, IntegrationsModule, FilesModule],
   controllers: [PlatformController],
   providers: [PlatformService],
 })

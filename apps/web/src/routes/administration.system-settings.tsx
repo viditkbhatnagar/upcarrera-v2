@@ -21,6 +21,8 @@ import {
   EyeOff,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useAccess } from "@/components/applications/use-access";
+import { PaymentDetailsCard } from "@/components/settings/payment-details-card";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import {
   Card,
@@ -100,6 +102,8 @@ function initialsOf(name: string | null | undefined): string {
 
 function SettingsPage() {
   const sessionUser = useMemo<SessionUser | null>(() => getUser(), []);
+  // Payment details (UPI ID + QR) are admin-only; the server enforces it too.
+  const isAdmin = useAccess().data?.scope === "all";
 
   const meQuery = useQuery({
     queryKey: ["auth", "me"],
@@ -147,6 +151,7 @@ function SettingsPage() {
         <TabsList className="flex h-auto flex-wrap justify-start gap-1 bg-muted/60 p-1">
           <TabsTrigger value="profile">Profile</TabsTrigger>
           <TabsTrigger value="security">Security</TabsTrigger>
+          {isAdmin && <TabsTrigger value="payment">Payment details</TabsTrigger>}
         </TabsList>
 
         {/* ----------------------------- PROFILE ----------------------------- */}
@@ -171,6 +176,12 @@ function SettingsPage() {
         <TabsContent value="security" className="space-y-5">
           <SecurityTab userId={profile.id} />
         </TabsContent>
+
+        {isAdmin && (
+          <TabsContent value="payment" className="space-y-5">
+            <PaymentDetailsCard />
+          </TabsContent>
+        )}
       </Tabs>
     </div>
   );

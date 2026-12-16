@@ -31,6 +31,12 @@ import {
 } from './email-vars';
 import { lmsPaidTo, lmsPaymentMode, normalizeTxnRef, effectiveStage, Stage } from './stages';
 import { validateProof } from './proof-file';
+import { ReceiptLinkService } from './admission/receipt-link.service';
+import {
+  AdmissionNotifyService,
+  FINANCE_ROLES,
+  OPERATIONS_ROLES,
+} from './admission/admission-notify.service';
 import { istTodayIso, dateOnly } from './ist-date';
 import {
   RecordPaymentDto,
@@ -62,6 +68,8 @@ export class ApplicationPaymentsService {
     private readonly email: EmailService,
     private readonly templates: EmailTemplatesService,
     private readonly programRef: ProgramReferenceService,
+    private readonly receiptLinks: ReceiptLinkService,
+    private readonly notifier: AdmissionNotifyService,
   ) {}
 
   // ---- counsellor records the registration fee -----------------------------
@@ -84,18 +92,6 @@ export class ApplicationPaymentsService {
       throw new ConflictException('The application is not awaiting a payment.');
     }
     this.assertNotOnHold(application); // CRITIQUE #5: no fee entry on a held application
-
-    // The stage no longer moves on a receipt, so guard against stacking a second
-    // one while Finance still has the first ("Receipt submitted – awaiting
-    // verification"). After a rejection a new receipt can be recorded.
-    const awaiting = await this.prisma.application_payment.count({
-      where: { application_id: applicationId, status: 'pending', deleted_at: null },
-    });
-    if (awaiting > 0) {
-      throw new ConflictException(
-        'A receipt is already awaiting verification by Finance for this application.',
-      );
-    }
 
     // CRITIQUE #5: only the owning counsellor (or Admin) may record the fee.
     const scope = await this.access.assertAction(user, application, 'record_payment');
@@ -126,8 +122,25 @@ export class ApplicationPaymentsService {
 
     const now = new Date();
 
+    let created: Awaited<ReturnType<typeof this.prisma.application_payment.create>>;
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      created = await this.prisma.$transaction(async (tx) => {
+        // One receipt at a time: the stage no longer moves on a receipt, so a
+        // second one must not be stacked while Finance still has the first
+        // ("Receipt submitted – awaiting verification"); after a rejection a new
+        // one can be recorded. Lock the application row FIRST so two concurrent
+        // submits (double-click, two tabs) serialise here and the second sees the
+        // first's pending row instead of both inserting.
+        await tx.$queryRaw`SELECT application_id FROM applications WHERE application_id = ${applicationId} FOR UPDATE`;
+        const awaiting = await tx.application_payment.count({
+          where: { application_id: applicationId, status: 'pending', deleted_at: null },
+        });
+        if (awaiting > 0) {
+          throw new ConflictException(
+            'A receipt is already awaiting verification by Finance for this application.',
+          );
+        }
+
         const payment = await tx.application_payment.create({
           data: {
             application_id: applicationId,
@@ -187,6 +200,16 @@ export class ApplicationPaymentsService {
       }
       throw err;
     }
+
+    // Spec: a receipt upload (either route) notifies the counsellor, Finance and
+    // Operations; the application stays in Payment Pending.
+    await this.notifier.notify(application, {
+      title: 'Receipt submitted – awaiting verification',
+      message: `The counsellor recorded a payment receipt of ${formatInr(dto.amount)} (ref ${dto.txn_ref}).`,
+      counsellor: true,
+      roles: [...FINANCE_ROLES, ...OPERATIONS_ROLES],
+    });
+    return created;
   }
 
   /**
@@ -321,6 +344,9 @@ export class ApplicationPaymentsService {
         consultant_id: counsellorId,
         consultant_name: counsellorId != null ? (nameById.get(counsellorId) ?? null) : null,
         proof_url: `/api/application-payments/${r.id}/proof`,
+        // Spec: Finance sees who uploaded the receipt (student or counsellor).
+        uploaded_by:
+          (r as { uploaded_by_type?: string }).uploaded_by_type === 'student' ? 'Student' : 'Counsellor',
       };
     });
   }
@@ -453,6 +479,21 @@ export class ApplicationPaymentsService {
       },
     );
 
+    // Paid: the receipt link has done its job — retire it so it cannot be reused.
+    await this.receiptLinks.revokeLive(this.prisma, application.application_id, 'paid', actor.userId);
+    await this.notifier.notify(application, {
+      title: 'Payment verified',
+      message:
+        to === 'paid'
+          ? `Finance verified ${formatInr(payment.amount)}. The application is now Paid — send the application form.`
+          : `Finance verified ${formatInr(payment.amount)}. The application moved to Verification Pending.`,
+      counsellor: true,
+      roles: OPERATIONS_ROLES,
+    });
+    await this.receiptLinks.sendStudentEmail(application, 'payment-verified-student', {
+      amount: formatInr(payment.amount),
+    });
+
     return updated;
   }
 
@@ -545,6 +586,29 @@ export class ApplicationPaymentsService {
       rejection_reason: dto.reason,
       finance_notes: 'Please correct the issue above and re-submit the payment for verification.',
     });
+    // Spec: the counsellor is notified with the reason, and a new receipt can be
+    // uploaded by either route — the student gets a fresh single-use link.
+    await this.notifier.notify(application, {
+      title: 'Payment receipt rejected',
+      message: `Finance rejected the receipt (${formatInr(payment.amount)}): ${reason}`,
+      counsellor: true,
+      roles: OPERATIONS_ROLES,
+    });
+    try {
+      await this.receiptLinks.issueAndEmail(
+        application,
+        'receipt-rejected-student',
+        { rejection_reason: reason },
+        actor.userId,
+      );
+    } catch (err) {
+      // The rejection stands even if the re-upload email cannot go (e.g. the 24h
+      // cap); the counsellor can still record a corrected receipt.
+      this.logger.warn(
+        `Re-upload email not sent for application ${application.application_id}: ${(err as Error).message}`,
+      );
+    }
+
     return updated;
   }
 

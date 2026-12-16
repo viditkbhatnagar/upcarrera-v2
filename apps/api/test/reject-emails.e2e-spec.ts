@@ -73,8 +73,11 @@ describe('Reject + mismatch emails (e2e)', () => {
 
   /** Payment-first flow: Lead -> Payment Pending (the counsellor sends the plan). */
   async function advanceToFeePending(appId: number): Promise<void> {
-    const plan = await request(http).post(`/api/applications/${appId}/send-plan`).set(authHeader(tokens.counsellor)).send({});
-    expect(plan.status).toBe(201);
+    const plan = await request(http)
+      .put(`/api/applications/${appId}/payment-plan`)
+      .set(authHeader(tokens.counsellor))
+      .send({ plan_type: 'instalment', amount_now: 5000, items: [{ label: 'Registration fee', kind: 'registration', amount: 5000 }] });
+    expect(plan.status).toBe(200);
   }
 
   /** From Paid: send the form, the student submits (Admin stand-in), Confirm & Forward. */
@@ -223,8 +226,17 @@ describe('Reject + mismatch emails (e2e)', () => {
       .send({ reason: evil });
     expect(mm.status).toBe(201);
 
-    expect(sendSpy).toHaveBeenCalledTimes(1);
-    const sent = sendSpy.mock.calls[0][0];
+    // Two emails now (payment-first flow): the counsellor's payment-rejected notice
+    // AND the student's "upload your receipt again" with a fresh link.
+    expect(sendSpy).toHaveBeenCalledTimes(2);
+    const calls = sendSpy.mock.calls.map((c) => c[0]);
+    const sent = calls.find((m) => m.to === `${TAG}_counsellor@e2e.local`)!;
+    expect(sent).toBeDefined();
+    const toStudent = calls.find((m) => m.to !== `${TAG}_counsellor@e2e.local`)!;
+    expect(toStudent.subject).toContain('upload your payment receipt again');
+    expect(toStudent.html).toContain('&lt;img src=x onerror=alert(2)&gt;'); // reason escaped there too
+    expect(toStudent.html).not.toContain('<img src=x onerror=alert(2)>');
+    expect(toStudent.html).toMatch(/\/pay#t=[A-Za-z0-9_-]{43}/); // a fresh upload link
     expect(sent.subject.length).toBeGreaterThan(0);
     expect(sent.html).not.toMatch(/\{\{[^}]+\}\}/);
 
@@ -258,8 +270,15 @@ describe('Reject + mismatch emails (e2e)', () => {
 
     // fee-verified is a counsellor-facing notice; it must render (the bug was that
     // it threw on missing vars) and go to the OWNING COUNSELLOR, never the student.
-    expect(sendSpy).toHaveBeenCalledTimes(1);
-    const sent = sendSpy.mock.calls[0][0];
+    // Two emails now (payment-first flow): fee-verified to the COUNSELLOR, and a
+    // separate "Payment confirmed" to the student.
+    expect(sendSpy).toHaveBeenCalledTimes(2);
+    const calls = sendSpy.mock.calls.map((c) => c[0]);
+    const sent = calls.find((m) => m.to === `${TAG}_counsellor@e2e.local`)!;
+    expect(sent).toBeDefined();
+    const toStudent = calls.find((m) => m.to !== `${TAG}_counsellor@e2e.local`)!;
+    expect(toStudent.subject).toContain('Payment confirmed');
+    expect(toStudent.html).not.toMatch(/\{\{[^}]+\}\}/);
     expect(sent.subject.length).toBeGreaterThan(0);
     expect(sent.html).not.toMatch(/\{\{[^}]+\}\}/); // no unfilled placeholder
     expect(sent.html).toContain('6,500'); // fee_amount formatted

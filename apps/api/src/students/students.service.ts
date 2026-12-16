@@ -1645,6 +1645,21 @@ export class StudentsService {
         })
       : null;
 
+    // Spec item 11: the tracker ticks ONLY the stages this application actually
+    // passed (a Rejected application must not show Enrolled ticked). Derived from
+    // its real stage history; every application starts as a Lead.
+    const moves = await this.prisma.application_stage_log.findMany({
+      where: { application_id: applicationId },
+      select: { from_stage: true, to_stage: true },
+    });
+    const passed = new Set<string>(['lead_added']);
+    for (const m of moves) {
+      for (const st of [m.from_stage, m.to_stage]) {
+        if (st) passed.add(st === 'fee_verification' ? 'fee_pending' : st);
+      }
+    }
+    passed.delete('rejected');
+
     return {
       ...decorated,
       effective_stage: decorated.stage,
@@ -1661,6 +1676,7 @@ export class StudentsService {
         consultant_name: decorated.consultant_name,
       },
       allowed_actions: actions,
+      passed_stages: [...passed],
     };
   }
 
@@ -2893,12 +2909,27 @@ export class StudentsService {
     // Editable until the student submits the form (payment-first order: Lead,
     // Payment Pending, Paid, Form Pending). After that, corrections are audited.
     const eff = effectiveStage(application);
-    if (!DIRECT_EDIT_STAGES.has(eff)) {
+    const formAlreadySubmitted =
+      eff === 'fee_pending' && (await this.hasSubmittedForm(application.application_id));
+    if (!DIRECT_EDIT_STAGES.has(eff) || formAlreadySubmitted) {
       throw new ForbiddenException(
         'This application can no longer be edited directly; use corrections or the stage actions.',
       );
     }
     return scope;
+  }
+
+  /**
+   * Whether the student's form was ever submitted/confirmed. Payment Pending is
+   * before the form in the new order, but an application started under the OLD
+   * form-first order sits there with its form already submitted and confirmed —
+   * that data must only change through the audited corrections path.
+   */
+  private async hasSubmittedForm(applicationId: number): Promise<boolean> {
+    const n = await this.prisma.application_stage_log.count({
+      where: { application_id: applicationId, event: { in: ['form_received', 'accepted'] } },
+    });
+    return n > 0;
   }
 
   /**

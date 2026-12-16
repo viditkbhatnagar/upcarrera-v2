@@ -9,6 +9,8 @@ import {
   Post,
   Put,
   Query,
+  UploadedFile,
+  UseInterceptors,
 } from '@nestjs/common';
 import { PlatformService } from './platform.service';
 import { CreateUserDto } from './dto/create-user.dto';
@@ -27,6 +29,9 @@ import { ResponseMessage } from '../common/decorators/response-message.decorator
 import { RequirePermission } from '../common/decorators/require-permission.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { Public } from '../common/decorators/public.decorator';
+import { FileInterceptor } from '@nestjs/platform-express';
+import type { UploadedFileType } from '../files/uploaded-file.type';
+import type { AccessUser } from '../workflow/record-access.service';
 
 /** Parse a numeric query param, returning undefined for missing/blank/NaN. */
 function toNumber(value?: string): number | undefined {
@@ -246,8 +251,16 @@ export class PlatformController {
 
   @Patch('settings')
   @ResponseMessage('Settings updated')
-  updateSettings(@Body() dto: UpdateSettingsDto) {
-    return this.platform.updateSettings(dto.settings);
+  updateSettings(@Body() dto: UpdateSettingsDto, @CurrentUser() user: AccessUser) {
+    return this.platform.updateSettings(dto.settings, user);
+  }
+
+  /** The UPI QR code shown to students in the payment email (Admin only). */
+  @Post('settings/payment-qr')
+  @ResponseMessage('Payment QR updated')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 2 * 1024 * 1024, files: 1 } }))
+  uploadPaymentQr(@UploadedFile() file: UploadedFileType, @CurrentUser() user: AccessUser) {
+    return this.platform.uploadPaymentQr(file, user);
   }
 
   // ----- Notifications -----

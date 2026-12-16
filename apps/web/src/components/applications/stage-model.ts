@@ -166,6 +166,7 @@ export interface ActionMeta {
 // Being a Partial map, an omission keeps the action out of the bar.
 export const ACTION_META: Partial<Record<WorkflowAction, ActionMeta>> = {
   send_plan: { label: "Generate Payment Plan", tone: "primary", icon: Wallet },
+  resend_plan: { label: "Edit & Resend Plan", tone: "default", icon: Send },
   send_form: { label: "Send Application Form", tone: "primary", icon: Send },
   accept: { label: "Confirm & Forward", tone: "primary", icon: BadgeCheck },
   reopen: { label: "Return to student", tone: "default", icon: Send },

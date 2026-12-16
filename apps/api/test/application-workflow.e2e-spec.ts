@@ -61,12 +61,15 @@ describe('Application workflow (e2e)', () => {
   const nextTxn = (label: string) => `${label}-${Date.now()}-${txnSeq++}`;
 
   /** Lead -> Payment Pending: the counsellor sends the payment plan. */
-  async function sendPlan(token: string, appId: number): Promise<void> {
+  /** A minimal valid instalment plan (the registration fee paid now). */
+  const PLAN = { plan_type: 'instalment', amount_now: 5000, items: [{ label: 'Registration fee', kind: 'registration', amount: 5000 }] };
+
+  async function sendPlan(token: string, appId: number, plan: object = PLAN): Promise<void> {
     const res = await request(http)
-      .post(`/api/applications/${appId}/send-plan`)
+      .put(`/api/applications/${appId}/payment-plan`)
       .set(authHeader(token))
-      .send({});
-    expect(res.status).toBe(201);
+      .send(plan);
+    expect(res.status).toBe(200);
   }
 
   /** The counsellor records a receipt and Finance verifies it (-> Paid). Returns the payment id. */
@@ -228,8 +231,8 @@ describe('Application workflow (e2e)', () => {
     // AW08 Send Application Form is refused before Paid.
     expect((await post('send-form', tokens.counsellorA)).status).toBe(403);
 
-    // AW02 Lead -> Payment Pending.
-    expect((await post('send-plan', tokens.counsellorA)).status).toBe(201);
+    // AW02 Lead -> Payment Pending (Save & Send the plan).
+    await sendPlan(tokens.counsellorA, appId);
     expect(await stageOf()).toBe('fee_pending');
 
     // AW05 the counsellor records a receipt: the stage does NOT move.
@@ -448,6 +451,48 @@ describe('Application workflow (e2e)', () => {
     expect((await detail(tokens.ops, appId)).body.data.effective_stage).toBe('sa_verification');
   }, 30000);
 
+  it('one receipt at a time holds under a double submit (concurrent POSTs -> one 201, one 409)', async () => {
+    const appId = await createApplication(tokens.counsellorA, 'ReceiptRace');
+    await sendPlan(tokens.counsellorA, appId);
+    const [a, b] = await Promise.all([
+      recordPayment(tokens.counsellorA, appId, 'UTR-RACE-A'),
+      recordPayment(tokens.counsellorA, appId, 'UTR-RACE-B'),
+    ]);
+    expect([a.status, b.status].sort()).toEqual([201, 409]);
+    const pending = await prisma.application_payment.count({
+      where: { application_id: appId, status: 'pending' },
+    });
+    expect(pending).toBe(1);
+  }, 30000);
+
+  it('direct edits: allowed in Payment Pending before the form, refused for an old-order row whose form was already confirmed', async () => {
+    const patch = (id: number) =>
+      request(http)
+        .patch(`/api/applications/${id}`)
+        .set(authHeader(tokens.counsellorA))
+        .send({ address: 'Edited directly' });
+
+    // New flow: Payment Pending comes BEFORE the form -> still editable.
+    const fresh = await createApplication(tokens.counsellorA, 'EditFresh');
+    await sendPlan(tokens.counsellorA, fresh);
+    expect((await patch(fresh)).status).toBe(200);
+
+    // Old order: form submitted + confirmed, now waiting on the fee -> corrections only.
+    const legacy = await createApplication(tokens.counsellorA, 'EditLegacy');
+    await prisma.application_stage_log.create({
+      data: {
+        application_id: legacy,
+        event: 'accepted',
+        from_stage: 'counsellor_review',
+        to_stage: 'fee_pending',
+        actor_id: ids.counsellorA,
+        created_at: new Date(),
+      },
+    });
+    await prisma.applications.update({ where: { application_id: legacy }, data: { stage: 'fee_pending' } });
+    expect((await patch(legacy)).status).toBe(403);
+  }, 30000);
+
   // ---- Operations / Finance visibility (see all, act on their own step) -------
 
   it('Operations sees every application read-only and acts only at Verification Pending', async () => {
@@ -481,7 +526,7 @@ describe('Application workflow (e2e)', () => {
     expect(d.status).toBe(200);
     expect(d.body.data.allowed_actions).toEqual([]);
     expect(
-      (await request(http).post(`/api/applications/${leadId}/send-plan`).set(authHeader(tokens.accounts)).send({}))
+      (await request(http).put(`/api/applications/${leadId}/payment-plan`).set(authHeader(tokens.accounts)).send(PLAN))
         .status,
     ).toBe(403);
     const edit = await request(http)

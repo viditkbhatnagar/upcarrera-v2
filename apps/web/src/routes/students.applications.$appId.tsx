@@ -35,10 +35,14 @@ import { StageStepper } from "@/components/applications/stage-stepper";
 import { StageActionBar, StageNote } from "@/components/applications/stage-action-bar";
 import {
   CONFIRM_COPY,
+  confirmSuccessMessage,
   isConfirmAction,
+  PLAN_ACTIONS,
   runConfirmAction,
   type ConfirmAction,
 } from "@/components/applications/stage-confirm";
+import { PaymentPlanCard, PaymentPlanDialog, usePaymentPlan } from "@/components/applications/payment-plan";
+import { DownloadFormButton, hasSubmittedForm } from "@/components/applications/download-form-button";
 import { SummaryTab } from "@/components/applications/summary-tab";
 import { MagicLinkCard } from "@/components/applications/magic-link-card";
 import { ApplicationFormTab } from "@/components/applications/application-form-tab";
@@ -84,6 +88,7 @@ type DialogKind =
   | "verify"
   | "mismatch"
   | "record"
+  | "plan"
   | null;
 
 
@@ -111,6 +116,7 @@ function ApplicationProfilePage() {
     queryFn: () => getPayments(id as number),
     enabled: id != null && !!app,
   });
+  const planQuery = usePaymentPlan(id ?? 0, id != null && !!app);
 
   const [dialog, setDialog] = useState<DialogKind>(null);
   const [confirm, setConfirm] = useState<ConfirmAction | null>(null);
@@ -121,6 +127,7 @@ function ApplicationProfilePage() {
     qc.invalidateQueries({ queryKey: applicationKeys.timeline(id) });
     qc.invalidateQueries({ queryKey: applicationKeys.documents(id) });
     qc.invalidateQueries({ queryKey: applicationKeys.payments(id) });
+    qc.invalidateQueries({ queryKey: applicationKeys.paymentPlan(id) });
     qc.invalidateQueries({ queryKey: applicationKeys.list });
     qc.invalidateQueries({ queryKey: applicationKeys.queue });
   };
@@ -130,8 +137,8 @@ function ApplicationProfilePage() {
       if (id == null) throw new ApiError("Invalid application.", 400);
       return runConfirmAction(action, id);
     },
-    onSuccess: () => {
-      toast.success("Done.");
+    onSuccess: (result) => {
+      toast.success(confirmSuccessMessage(result));
       setConfirm(null);
       invalidateAll();
     },
@@ -171,7 +178,8 @@ function ApplicationProfilePage() {
         setDialog("record");
         return;
       default:
-        if (isConfirmAction(action)) setConfirm(action);
+        if (PLAN_ACTIONS.includes(action)) setDialog("plan");
+        else if (isConfirmAction(action)) setConfirm(action);
         return;
     }
   };
@@ -230,7 +238,13 @@ function ApplicationProfilePage() {
             stageSource={app.stage_source}
             onHold={app.on_hold}
             daysInStage={app.days_in_stage}
+            passedStages={app.passed_stages}
           />
+          {hasSubmittedForm(app) && (
+            <div className="flex justify-end">
+              <DownloadFormButton appId={app.application_id} fileName={displayId(app)} />
+            </div>
+          )}
           {/* Spec: a receipt does not move the stage; it is a label inside Payment Pending. */}
           {app.effective_stage === "fee_pending" && pendingPaymentId != null && (
             <StageNote tone="info">Receipt submitted – awaiting verification by Finance</StageNote>
@@ -286,7 +300,8 @@ function ApplicationProfilePage() {
                 onChanged={invalidateAll}
               />
             </TabsContent>
-            <TabsContent value="fee" className="mt-5">
+            <TabsContent value="fee" className="mt-5 space-y-4">
+              <PaymentPlanCard plan={planQuery.data} />
               <RegistrationFeeTab
                 payments={paymentsQuery.data?.items ?? []}
                 legacyFee={paymentsQuery.data?.legacy_fee ?? null}
@@ -302,6 +317,13 @@ function ApplicationProfilePage() {
           </Tabs>
 
           {/* Dialogs */}
+          <PaymentPlanDialog
+            appId={app.application_id}
+            open={dialog === "plan"}
+            onOpenChange={(o) => setDialog(o ? "plan" : null)}
+            existing={planQuery.data}
+            onSaved={invalidateAll}
+          />
           <ReopenDialog
             appId={app.application_id}
             open={dialog === "reopen"}

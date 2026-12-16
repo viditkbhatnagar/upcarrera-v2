@@ -327,7 +327,7 @@ export function VerifyPaymentDialog({
       });
     },
     onSuccess: () => {
-      toast.success("Payment verified. The application is now Paid.");
+      toast.success("Payment verified.");
       onOpenChange(false);
       onSuccess();
     },

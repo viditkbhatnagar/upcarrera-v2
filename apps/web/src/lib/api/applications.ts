@@ -13,6 +13,7 @@ import {
   apiGet,
   apiPost,
   apiPatch,
+  apiPut,
   apiUpload,
   apiFileBlobUrl,
 } from "@/lib/api";
@@ -62,6 +63,7 @@ export const STAGE_NO: Readonly<Record<Stage, number>> = {
  */
 export type WorkflowAction =
   | "send_plan"
+  | "resend_plan"
   | "send_form"
   | "mark_form_received"
   | "accept"
@@ -173,6 +175,11 @@ export interface ApplicationDetail {
   hold: ApplicationHold | null;
   owner: { consultant_id: number | null; consultant_name: string | null };
   allowed_actions: WorkflowAction[];
+  /**
+   * The stages this application actually passed (from its real history). A
+   * Rejected application's tracker ticks only these (spec item 11).
+   */
+  passed_stages?: Stage[];
 }
 
 export function getApplication(id: number) {
@@ -257,6 +264,9 @@ export interface TimelineEntry {
   from_stage?: string | null;
   to_stage?: string | null;
   actor_id?: number | null;
+  /** Who did it: a staff name, "Student" for the applicant's own actions, or null. */
+  actor_name?: string | null;
+  actor_type?: string | null;
   reason?: string | null;
   ref_table?: string | null;
   ref_id?: number | null;
@@ -322,6 +332,8 @@ export interface ApplicationPayment {
   mismatch_at: string | null;
   mismatch_reason: string | null;
   created_at: string | null;
+  /** Who uploaded the receipt (migration 010): the counsellor or the student. */
+  uploaded_by_type?: "counsellor" | "student";
 }
 
 export interface LegacyFee {
@@ -354,9 +366,67 @@ export interface StageResult {
   change_id?: string;
 }
 
-/** Lead -> Payment Pending (Generate Payment Plan). */
-export const sendPlan = (id: number) =>
-  apiPost<StageResult>(`/applications/${id}/send-plan`);
+/* ------------------------------------------------------------------ *
+ * Payment plan (spec stage 2): Generate Payment Plan / Save & Send.
+ * ------------------------------------------------------------------ */
+
+export type PlanType = "instalment" | "loan";
+
+export interface PaymentPlanItem {
+  seq?: number;
+  label: string;
+  kind: "registration" | "instalment";
+  amount: number;
+  due_date: string | null;
+}
+
+export interface PaymentPlan {
+  id: number;
+  application_id: number;
+  plan_type: PlanType;
+  amount_now: number;
+  total_amount: number | null;
+  lender_name: string | null;
+  loan_reference: string | null;
+  loan_amount: number | null;
+  loan_status: string | null;
+  loan_notes: string | null;
+  sent_at: string | null;
+  send_count: number;
+  items: PaymentPlanItem[];
+}
+
+export interface SavePaymentPlanInput {
+  plan_type: PlanType;
+  amount_now: number;
+  items?: { label: string; kind: "registration" | "instalment"; amount: number; due_date?: string }[];
+  loan?: {
+    lender_name: string;
+    loan_reference?: string;
+    loan_amount?: number;
+    loan_status?: string;
+    loan_notes?: string;
+  };
+}
+
+export interface SavePaymentPlanResult {
+  plan: PaymentPlan;
+  stage: Stage;
+  /** Whether the student's payment email (with the upload link) actually went. */
+  email_status: "sent" | "failed" | "no_email";
+  email_error?: string;
+}
+
+export const getPaymentPlan = (id: number) =>
+  apiGet<PaymentPlan | null>(`/applications/${id}/payment-plan`);
+
+/** Save & Send: Lead -> Payment Pending, or edit + resend while Payment Pending. */
+export const savePaymentPlan = (id: number, input: SavePaymentPlanInput) =>
+  apiPut<SavePaymentPlanResult>(`/applications/${id}/payment-plan`, input);
+
+/** Download Application Form (the submitted form as a PDF). Resolves to a blob URL. */
+export const applicationFormPdfUrl = (id: number) =>
+  apiFileBlobUrl(`/applications/${id}/form/pdf`, undefined, "application/pdf");
 
 /**
  * Paid -> Form Pending WITHOUT an email (Admin escape hatch). The counsellor's
@@ -552,6 +622,7 @@ export const applicationKeys = {
   timeline: (id: number) => ["application", "timeline", id] as const,
   documents: (id: number) => ["application", "documents", id] as const,
   payments: (id: number) => ["application", "payments", id] as const,
+  paymentPlan: (id: number) => ["application", "payment-plan", id] as const,
   list: ["applications", "list"] as const,
   queue: ["application-payments", "queue"] as const,
 };

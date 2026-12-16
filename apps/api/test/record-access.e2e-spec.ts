@@ -46,7 +46,7 @@ describe('RecordAccessService.scopeFor (e2e)', () => {
     const roleRows = await prisma.user_role.findMany({
       where: {
         role_key: {
-          in: ['counsellor', 'manager', 'team_leader', 'accounts', 'student_affairs', 'student'],
+          in: ['counsellor', 'manager', 'team_leader', 'accounts', 'student_affairs', 'operations', 'student'],
         },
       },
       select: { id: true, role_key: true },
@@ -63,6 +63,7 @@ describe('RecordAccessService.scopeFor (e2e)', () => {
     await mkUser('leader', roleId('team_leader'));
     await mkUser('accounts', roleId('accounts'));
     await mkUser('sa', roleId('student_affairs'));
+    await mkUser('ops', roleId('operations')); // migration 009
     await mkUser('student', roleId('student'));
     await mkUser('inactive', roleId('counsellor'), { status: 0 });
 
@@ -87,7 +88,12 @@ describe('RecordAccessService.scopeFor (e2e)', () => {
     access.invalidate();
   });
 
+  const docAppIds: number[] = [];
+
   afterAll(async () => {
+    if (docAppIds.length) {
+      await prisma.applications.deleteMany({ where: { application_id: { in: docAppIds } } });
+    }
     await prisma.users.deleteMany({ where: { username: { startsWith: TAG } } });
     await prisma.sales_team.deleteMany({ where: { id: teamId } });
     await prisma.counsellor_group.deleteMany({ where: { id: groupId } });
@@ -172,4 +178,43 @@ describe('RecordAccessService.scopeFor (e2e)', () => {
     const student = await scopeOf('student');
     expect(access.scopeWhere(student)).toEqual({ application_id: { in: [] } });
   });
+  // ---- document FILES: Finance sees every application, but opens/changes its
+  // documents only at Payment Pending and on an enrolled student -------------------
+
+  const appAt = async (data: Record<string, unknown>): Promise<number> => {
+    const row = await prisma.applications.create({
+      data: { name: `${TAG} doc`, created_by: ids.counsellor, created_at: new Date(), ...data },
+    });
+    docAppIds.push(row.application_id);
+    return row.application_id;
+  };
+
+  it('Finance can SEE a Lead but cannot open or change its documents', async () => {
+    const lead = await appAt({ stage: 'lead_added' });
+    await expect(access.assertCanView({ userId: ids.accounts }, lead)).resolves.toBeUndefined();
+    await expect(access.assertCanViewDocuments({ userId: ids.accounts }, lead)).rejects.toThrow(
+      /documents are not available/,
+    );
+  });
+
+  it('Finance can open documents at Payment Pending (incl. a legacy fee_verification row) and on an Enrolled student', async () => {
+    for (const data of [{ stage: 'fee_pending' }, { stage: 'fee_verification' }, { is_converted: 1 }]) {
+      const id = await appAt(data);
+      await expect(access.assertCanViewDocuments({ userId: ids.accounts }, id)).resolves.toBeUndefined();
+    }
+  });
+
+  it('Finance cannot open documents mid-application (Paid, Form Pending, Form Submitted, Verification Pending)', async () => {
+    for (const stage of ['paid', 'form_pending', 'counsellor_review', 'sa_verification']) {
+      const id = await appAt({ stage });
+      await expect(access.assertCanViewDocuments({ userId: ids.accounts }, id)).rejects.toThrow();
+    }
+  });
+
+  it('Operations is not limited (it verifies documents); the owning counsellor is unchanged', async () => {
+    const lead = await appAt({ stage: 'lead_added' });
+    await expect(access.assertCanViewDocuments({ userId: ids.ops }, lead)).resolves.toBeUndefined();
+    await expect(access.assertCanViewDocuments({ userId: ids.counsellor }, lead)).resolves.toBeUndefined();
+  });
+
 });

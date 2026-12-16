@@ -10,6 +10,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from './audit.service';
 import { RecordAccessService, AccessUser, AccessScope } from './record-access.service';
 import { RoleRegistryService } from './role-registry.service';
+import { AdmissionNotifyService, OPERATIONS_ROLES } from './admission/admission-notify.service';
 import { StageEngineService, StageActor } from './stage-engine.service';
 import { effectiveStage, HOLDABLE_STAGES, Stage } from './stages';
 import { istTodayIso, dateOnly } from './ist-date';
@@ -31,6 +32,7 @@ export class ApplicationWorkflowService {
     private readonly audit: AuditService,
     private readonly access: RecordAccessService,
     private readonly roles: RoleRegistryService,
+    private readonly notifier: AdmissionNotifyService,
   ) {}
 
   // ---- counsellor stage actions --------------------------------------------
@@ -51,23 +53,15 @@ export class ApplicationWorkflowService {
     const res = await this.prisma.$transaction((tx) =>
       this.stageEngine.transition(tx, application, 'accept', actor, { to }),
     );
+    if (res.to === 'sa_verification') {
+      await this.notifier.notify(application, {
+        title: 'Ready for verification',
+        message: 'The counsellor confirmed the application. It is now in Verification Pending.',
+        counsellor: false,
+        roles: OPERATIONS_ROLES,
+      });
+    }
     return { application_id: applicationId, stage: res.to };
-  }
-
-  /**
-   * Lead -> Payment Pending (the counsellor sends the payment plan). Interim:
-   * the plan builder and the plan email land in the next phase behind this same
-   * action; for now it opens Payment Pending so a receipt can be recorded.
-   */
-  async sendPlan(applicationId: number, user: AccessUser) {
-    const application = await this.load(applicationId);
-    this.assertNotOnHold(application);
-    await this.access.assertAction(user, application, 'send_plan');
-    const actor = await this.actorFor(user);
-    await this.prisma.$transaction((tx) =>
-      this.stageEngine.transition(tx, application, 'send_plan', actor),
-    );
-    return { application_id: applicationId, stage: 'fee_pending' };
   }
 
   // ---- form moves ------------------------------------------------------------
@@ -277,6 +271,7 @@ export class ApplicationWorkflowService {
         from_stage: r.from_stage,
         to_stage: r.to_stage,
         actor_id: r.actor_id,
+        actor_type: r.actor_type,
         reason: r.reason,
         ref_table: r.ref_table,
         ref_id: r.ref_id,
@@ -310,7 +305,34 @@ export class ApplicationWorkflowService {
       return bt - at;
     });
 
-    return { items: entries, total: entries.length };
+    // Spec: every entry shows WHO did it (with date/time). Staff names are
+    // resolved in one query; the student's own actions read "Student".
+    const actorIds = [
+      ...new Set(
+        entries
+          .map((e) => (e as { actor_id: number | null }).actor_id)
+          .filter((id): id is number => id != null && id > 0),
+      ),
+    ];
+    const actors = actorIds.length
+      ? await this.prisma.users.findMany({
+          where: { id: { in: actorIds } },
+          select: { id: true, name: true },
+        })
+      : [];
+    const nameById = new Map(actors.map((u) => [u.id, u.name?.trim() || null]));
+    const items = entries.map((e) => {
+      const entry = e as { actor_id: number | null; actor_type?: string | null };
+      const actor_name =
+        entry.actor_type === 'applicant'
+          ? 'Student'
+          : entry.actor_id != null
+            ? (nameById.get(entry.actor_id) ?? null)
+            : null;
+      return { ...e, actor_name };
+    });
+
+    return { items, total: items.length };
   }
 
   /** GET /applications/:id/documents — the application's documents + review state. */

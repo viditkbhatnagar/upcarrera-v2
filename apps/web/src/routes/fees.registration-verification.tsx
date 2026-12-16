@@ -303,6 +303,7 @@ function RegistrationVerification() {
                   <th className="px-3 py-3">Paid to</th>
                   <th className="px-3 py-3">Mode</th>
                   <th className="px-3 py-3">Txn ref</th>
+                  <th className="px-3 py-3">Uploaded by</th>
                   <th className="px-3 py-3">Paid on</th>
                   <th className="px-3 py-3 text-right">Action</th>
                 </tr>
@@ -326,6 +327,9 @@ function RegistrationVerification() {
                       {PAYMENT_MODE_LABEL[p.payment_mode ?? ""] ?? p.payment_mode ?? "—"}
                     </td>
                     <td className="px-3 py-3 font-mono text-xs text-foreground">{p.txn_ref ?? "—"}</td>
+                    <td className="px-3 py-3 text-xs">
+                      <UploadedByChip type={p.uploaded_by_type} />
+                    </td>
                     <td className="px-3 py-3 text-xs text-muted-foreground">
                       {p.paid_on ? new Date(p.paid_on).toLocaleDateString("en-GB") : "—"}
                     </td>
@@ -434,5 +438,21 @@ function RegistrationVerification() {
 function QueueState({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex flex-col items-center justify-center gap-2 px-6 py-16 text-center">{children}</div>
+  );
+}
+
+/** Spec: Finance sees whether the student (via the emailed link) or the counsellor uploaded the receipt. */
+function UploadedByChip({ type }: { type?: "counsellor" | "student" }) {
+  const student = type === "student";
+  return (
+    <span
+      className={
+        student
+          ? "inline-flex rounded-full bg-sky-100 px-2 py-0.5 text-[11px] font-semibold text-sky-700 dark:bg-sky-500/15 dark:text-sky-300"
+          : "inline-flex rounded-full bg-muted px-2 py-0.5 text-[11px] font-semibold text-muted-foreground"
+      }
+    >
+      {student ? "Student" : "Counsellor"}
+    </span>
   );
 }

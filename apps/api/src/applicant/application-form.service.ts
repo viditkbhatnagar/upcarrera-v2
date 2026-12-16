@@ -53,6 +53,10 @@ interface SaveContext {
  * written through so counsellor screens, conversion and the LMS keep reading the
  * columns they already read; the `applications` table is never widened.
  */
+import {
+  AdmissionNotifyService,
+  OPERATIONS_ROLES,
+} from '../workflow/admission/admission-notify.service';
 @Injectable()
 export class ApplicationFormService {
   private readonly logger = new Logger(ApplicationFormService.name);
@@ -70,6 +74,7 @@ export class ApplicationFormService {
     private readonly audit: AuditService,
     private readonly access: RecordAccessService,
     private readonly stageEngine: StageEngineService,
+    private readonly notifier: AdmissionNotifyService,
   ) {}
 
   // ========================================================================
@@ -571,6 +576,36 @@ export class ApplicationFormService {
     };
   }
 
+  /**
+   * Download Application Form (staff): the same summary PDF the student receives
+   * on submit, built on demand. Read-only — never creates a form row — and only
+   * once the form has actually been submitted (Form Submitted or later, or a
+   * recorded submission for an application started under the old order).
+   */
+  async formPdf(applicationId: number): Promise<{ buffer: Buffer; filename: string }> {
+    const application = await this.prisma.applications.findFirst({
+      where: { application_id: applicationId, deleted_at: null },
+    });
+    if (!application) throw new NotFoundException('Application not found!');
+    const eff = effectiveStage(application);
+    const pastForm = ['counsellor_review', 'sa_verification', 'converted', 'rejected'].includes(eff);
+    const recorded =
+      pastForm ||
+      (await this.prisma.application_stage_log.count({
+        where: { application_id: applicationId, event: { in: ['form_received', 'accepted'] } },
+      })) > 0;
+    const form = await this.prisma.application_form.findUnique({
+      where: { application_id: applicationId },
+    });
+    if (!recorded || !form) {
+      throw new NotFoundException('The application form has not been submitted yet.');
+    }
+    const view = await this.buildView(application, form, { staff: true });
+    const buffer = await this.pdf.buildSummary(view);
+    const ref = application.custom_application_id?.trim() || `APP-${application.application_id}`;
+    return { buffer, filename: `Application-Form-${ref}.pdf` };
+  }
+
   private async afterSubmit(applicationId: number, submittedAt: Date): Promise<void> {
     try {
       const { application, form } = await this.load(applicationId);
@@ -585,12 +620,14 @@ export class ApplicationFormService {
 
       await this.sendSubmittedEmail(application, submittedAt, pdfBuffer);
 
-      await this.notifyCounsellor(
-        this.prisma,
-        application,
-        'Application form submitted',
-        `${application.name ?? 'An applicant'} submitted their application form.`,
-      );
+      // Spec: the counsellor (to review) and Operations (read-only heads-up; it
+      // is not in their verification queue until the counsellor confirms).
+      await this.notifier.notify(application, {
+        title: 'Application form submitted',
+        message: 'The student submitted the application form. It is waiting for the counsellor to review and Confirm & Forward.',
+        counsellor: true,
+        roles: OPERATIONS_ROLES,
+      });
     } catch (err) {
       this.logger.warn(`Post-submit side effects failed for ${applicationId}: ${(err as Error).message}`);
     }

@@ -139,6 +139,7 @@ export function RegistrationFeeTab({
                     {dash(p.txn_ref)}
                   </InfoRow>
                   <InfoRow label="Recorded">{formatDate(p.entered_at ?? p.created_at)}</InfoRow>
+                  <InfoRow label="Uploaded by">{p.uploaded_by_type === "student" ? "Student" : "Counsellor"}</InfoRow>
                   {p.status === "verified" && (
                     <InfoRow label="Verified">{formatDate(p.verified_at)}</InfoRow>
                   )}

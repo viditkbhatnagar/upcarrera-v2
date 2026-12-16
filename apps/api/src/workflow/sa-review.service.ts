@@ -27,6 +27,7 @@ const BCRYPT_ROUNDS = 10;
  * decision — approve (runs the race-safe conversion saga), send back to the
  * counsellor, or reject (archives the application).
  */
+import { AdmissionNotifyService } from './admission/admission-notify.service';
 @Injectable()
 export class SaReviewService {
   private readonly logger = new Logger(SaReviewService.name);
@@ -40,6 +41,7 @@ export class SaReviewService {
     private readonly email: EmailService,
     private readonly templates: EmailTemplatesService,
     private readonly programRef: ProgramReferenceService,
+    private readonly notifier: AdmissionNotifyService,
   ) {}
 
   // ---- per-document verdict -------------------------------------------------
@@ -202,6 +204,12 @@ export class SaReviewService {
       approved_at: istDateTime(new Date()),
       student_no: result.student_no,
     });
+    await this.notifier.notify(application, {
+      title: 'Application enrolled',
+      message: `Enrolled by the admission team (${result.student_no}).`,
+      counsellor: true,
+      roles: [],
+    });
 
     return {
       decision: 'approved',
@@ -231,6 +239,12 @@ export class SaReviewService {
       await this.stageEngine.transition(tx, application, 'send_back', actor, {
         reason: dto.reason,
       });
+    });
+    await this.notifier.notify(application, {
+      title: 'Sent back by the admission team',
+      message: `Returned to you for changes: ${dto.reason}`,
+      counsellor: true,
+      roles: [],
     });
     return { decision: 'sent_back' };
   }
@@ -269,6 +283,12 @@ export class SaReviewService {
       ...baseVars,
       rejection_reason: dto.reason,
       rejected_at: istDateTime(new Date()),
+    });
+    await this.notifier.notify(application, {
+      title: 'Application rejected',
+      message: `Rejected by the admission team: ${dto.reason}`,
+      counsellor: true,
+      roles: [],
     });
     return { decision: 'rejected' };
   }

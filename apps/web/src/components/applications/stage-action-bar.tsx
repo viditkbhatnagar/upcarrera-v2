@@ -46,6 +46,7 @@ interface StageActionBarProps {
 const BAR_ORDER: WorkflowAction[] = [
   "send_plan",
   "send_form",
+  "resend_plan",
   "mark_form_received",
   "accept",
   "record_payment",

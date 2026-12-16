@@ -1,6 +1,7 @@
 // The seven-stage progress stepper for an application. Reads the server-derived
 // effective stage; shows hold and legacy badges. `rejected` is a terminal
-// off-ramp rendered as its own banner rather than a step.
+// off-ramp rendered as its own banner; below it the stages the application
+// actually reached stay ticked and the one it was rejected at is marked red.
 import { Check, Pause, XCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PIPELINE_STAGES, STAGE_META, type Stage } from "./stage-model";
@@ -11,7 +12,11 @@ interface StageStepperProps {
   stageSource: "workflow" | "legacy";
   onHold: boolean;
   daysInStage: number;
+  /** Stages the application has been through (server `passed_stages`). */
+  passedStages?: Stage[];
 }
+
+type StepState = "done" | "current" | "todo" | "rejected";
 
 export function StageStepper({
   stage,
@@ -19,10 +24,14 @@ export function StageStepper({
   stageSource,
   onHold,
   daysInStage,
+  passedStages,
 }: StageStepperProps) {
   if (stage === "rejected") {
     const meta = STAGE_META.rejected;
+    const passed = new Set(passedStages ?? []);
+    const rejectedAt = PIPELINE_STAGES.reduce<Stage | null>((acc, s) => (passed.has(s) ? s : acc), null);
     return (
+      <div className="space-y-3">
       <div className="rounded-2xl border border-red-200 bg-red-50 p-5 shadow-card dark:border-red-500/30 dark:bg-red-500/10">
         <div className="flex items-center gap-3">
           <span className="grid h-10 w-10 place-items-center rounded-xl bg-red-500/15 text-red-600 dark:text-red-300">
@@ -35,9 +44,19 @@ export function StageStepper({
             </div>
             <p className="text-xs text-muted-foreground">
               This application is closed. Staff create a new application rather than reopening it.
+              {rejectedAt && <> Rejected at <strong>{STAGE_META[rejectedAt].label}</strong>.</>}
             </p>
           </div>
         </div>
+      </div>
+      {rejectedAt && (
+        <div className="rounded-2xl border border-border bg-surface p-5 shadow-card">
+          <StepList
+            onHold={false}
+            stateOf={(s) => (s === rejectedAt ? "rejected" : passed.has(s) ? "done" : "todo")}
+          />
+        </div>
+      )}
       </div>
     );
   }
@@ -59,18 +78,32 @@ export function StageStepper({
         </span>
       </div>
 
+      <StepList
+        onHold={onHold}
+        stateOf={(s) => {
+          const no = STAGE_META[s].no;
+          return no < stageNo ? "done" : no === stageNo ? "current" : "todo";
+        }}
+      />
+    </div>
+  );
+}
+
+function StepList({ onHold, stateOf }: { onHold: boolean; stateOf: (s: Stage) => StepState }) {
+  return (
       <ol className="flex items-stretch gap-1 overflow-x-auto scrollbar-thin pb-1">
         {PIPELINE_STAGES.map((s, i) => {
           const meta = STAGE_META[s];
-          const state: "done" | "current" | "todo" =
-            meta.no < stageNo ? "done" : meta.no === stageNo ? "current" : "todo";
+          const state = stateOf(s);
           const Icon = meta.icon;
           return (
             <li key={s} className="flex min-w-[128px] flex-1 items-center gap-1">
               <div
                 className={cn(
                   "group flex w-full flex-col gap-2 rounded-xl border p-3 transition",
-                  state === "current"
+                  state === "rejected"
+                    ? "border-red-300 bg-red-50 dark:border-red-500/40 dark:bg-red-500/10"
+                    : state === "current"
                     ? "border-primary bg-primary/5 ring-2 ring-primary/20"
                     : state === "done"
                       ? "border-border bg-muted/40"
@@ -82,14 +115,22 @@ export function StageStepper({
                     className={cn(
                       "grid h-8 w-8 place-items-center rounded-lg transition-transform",
                       state === "current" && !onHold && "scale-105",
-                      state === "done"
+                      state === "rejected"
+                        ? "bg-red-500/15 text-red-600 dark:text-red-300"
+                        : state === "done"
                         ? "bg-primary text-primary-foreground"
                         : state === "current"
                           ? "bg-primary/15 text-primary"
                           : "bg-muted text-muted-foreground",
                     )}
                   >
-                    {state === "done" ? <Check className="h-4 w-4" /> : <Icon className="h-4 w-4" />}
+                    {state === "rejected" ? (
+                      <XCircle className="h-4 w-4" aria-label="Rejected at this stage" />
+                    ) : state === "done" ? (
+                      <Check className="h-4 w-4" />
+                    ) : (
+                      <Icon className="h-4 w-4" />
+                    )}
                   </span>
                   <span
                     className={cn(
@@ -119,7 +160,7 @@ export function StageStepper({
                   aria-hidden
                   className={cn(
                     "h-0.5 w-3 shrink-0 rounded-full",
-                    meta.no < stageNo ? "bg-primary" : "bg-border",
+                    state === "done" ? "bg-primary" : "bg-border",
                   )}
                 />
               )}
@@ -127,7 +168,6 @@ export function StageStepper({
           );
         })}
       </ol>
-    </div>
   );
 }
 

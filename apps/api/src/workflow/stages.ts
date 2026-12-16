@@ -270,6 +270,8 @@ export function resolveTransitionTarget(t: Transition, requested?: Stage | null)
 const STAGE_ACTIONS: readonly { action: string; stage: Stage; owner: string }[] = [
   // The counsellor records a receipt received by WhatsApp/email (stage kept).
   { action: 'record_payment', stage: 'fee_pending', owner: 'counsellor' },
+  // The counsellor edits and resends the payment plan (stage kept).
+  { action: 'resend_plan', stage: 'fee_pending', owner: 'counsellor' },
   // Finance rejects a receipt with a reason (stage kept; a new one can be uploaded).
   { action: 'mismatch', stage: 'fee_pending', owner: 'accounts' },
 ];

@@ -131,7 +131,11 @@ describe('WS6 Master Settings (e2e)', () => {
   async function driveToFormSubmitted(appId: number): Promise<void> {
     const post = (path: string, token: string) =>
       request(http).post(`/api/applications/${appId}/${path}`).set(authHeader(token)).send({});
-    expect((await post('send-plan', tokens.counsellor)).status).toBe(201);
+    const plan = await request(http)
+      .put(`/api/applications/${appId}/payment-plan`)
+      .set(authHeader(tokens.counsellor))
+      .send({ plan_type: 'instalment', amount_now: 5000, items: [{ label: 'Registration fee', kind: 'registration', amount: 5000 }] });
+    expect(plan.status).toBe(200);
 
     const pay = await request(http)
       .post(`/api/applications/${appId}/payments`)
