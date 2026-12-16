@@ -160,7 +160,7 @@ function RegistrationVerification() {
             <ShieldCheck className="h-6 w-6 text-primary" /> Registration fees
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            Verify pre-conversion registration-fee entries recorded by counsellors.
+            Verify payment receipts uploaded by students or recorded by counsellors.
           </p>
         </div>
       </div>
