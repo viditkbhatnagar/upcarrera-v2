@@ -207,6 +207,9 @@ function StudentsPage() {
   const [consultantId, setConsultantId] = useState("");
   const [teamId, setTeamId] = useState("");
   const [groupId, setGroupId] = useState("");
+  // Enrolment-date range (Sharon: day/month-wise access). YYYY-MM-DD from <input type="date">.
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const [page, setPage] = useState(1);
   const PAGE_SIZE = 12;
 
@@ -247,6 +250,8 @@ function StudentsPage() {
     ...(consultantId ? { consultant_id: consultantId } : {}),
     ...(teamId ? { team_id: teamId } : {}),
     ...(groupId ? { group_id: groupId } : {}),
+    ...(fromDate ? { from_date: fromDate } : {}),
+    ...(toDate ? { to_date: toDate } : {}),
   };
 
   const { data, isLoading, isError, error, isFetching } = useQuery({
@@ -264,6 +269,8 @@ function StudentsPage() {
         consultantId,
         teamId,
         groupId,
+        fromDate,
+        toDate,
       },
     ],
     queryFn: () =>
@@ -353,6 +360,8 @@ function StudentsPage() {
     setConsultantId("");
     setTeamId("");
     setGroupId("");
+    setFromDate("");
+    setToDate("");
     setPage(1);
   };
 
@@ -440,6 +449,24 @@ function StudentsPage() {
             }}
             options={["All", ...STATUS_ORDER]}
             placeholder="Status"
+          />
+          <FilterDate
+            label="From date"
+            value={fromDate}
+            max={toDate || undefined}
+            onChange={(v) => {
+              setFromDate(v);
+              setPage(1);
+            }}
+          />
+          <FilterDate
+            label="To date"
+            value={toDate}
+            min={fromDate || undefined}
+            onChange={(v) => {
+              setToDate(v);
+              setPage(1);
+            }}
           />
           <CatalogSelect
             value={universityId}
@@ -809,6 +836,41 @@ function FilterInput({
         placeholder={placeholder}
         value={value}
         onChange={(e) => onChange(e.target.value)}
+      />
+    </div>
+  );
+}
+
+// Native date field for the enrolment-date range. The label sits inside the
+// control (date inputs can't show a placeholder) so From/To stays unambiguous,
+// and the height matches the other filter controls.
+function FilterDate({
+  label,
+  value,
+  onChange,
+  min,
+  max,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  min?: string;
+  max?: string;
+}) {
+  return (
+    <div className="flex h-9 items-center gap-2 rounded-md border border-border bg-background px-3 focus-within:ring-1 focus-within:ring-ring">
+      <CalendarDays className="pointer-events-none h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+      <span className="shrink-0 whitespace-nowrap text-xs font-medium text-muted-foreground">
+        {label}
+      </span>
+      <input
+        type="date"
+        aria-label={label}
+        value={value}
+        min={min}
+        max={max}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full min-w-0 bg-transparent text-sm text-foreground outline-none"
       />
     </div>
   );

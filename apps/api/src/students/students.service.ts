@@ -270,6 +270,24 @@ export class StudentsService {
     const universityWhere = await this.studentUniversityFilter(query.university_id);
     if (universityWhere) and.push(universityWhere);
 
+    // Enrolment-date range (Sharon: day/month-wise access on the Student Directory).
+    // Inclusive of both bounds; built as a UTC day window so a @db.Date column
+    // matches whether it stores a bare date or midnight.
+    const fromDate = query.from_date
+      ? new Date(`${query.from_date}T00:00:00.000Z`)
+      : undefined;
+    const toDate = query.to_date
+      ? new Date(`${query.to_date}T23:59:59.999Z`)
+      : undefined;
+    if (fromDate || toDate) {
+      and.push({
+        enrollment_date: {
+          ...(fromDate ? { gte: fromDate } : {}),
+          ...(toDate ? { lte: toDate } : {}),
+        },
+      });
+    }
+
     const where: Prisma.studentsWhereInput = {
       deleted_at: null,
       // A counsellor only sees their OWN admissions (students.consultant_id = me).

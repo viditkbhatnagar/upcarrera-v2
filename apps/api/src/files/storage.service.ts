@@ -72,24 +72,41 @@ export class StorageService {
       throw new NotFoundException('File not found');
     }
 
-    // Normalise and ensure the resolved path stays inside the upload root.
-    const absolutePath = resolve(this.root, relativePath);
     const rootWithSep = this.root.endsWith(sep) ? this.root : this.root + sep;
-    if (absolutePath !== this.root && !absolutePath.startsWith(rootWithSep)) {
-      this.logger.warn(`Blocked path traversal attempt: ${relativePath}`);
-      throw new NotFoundException('File not found');
-    }
-
-    try {
-      const info = await stat(absolutePath);
-      if (!info.isFile()) {
-        throw new NotFoundException('File not found');
+    for (const candidate of this.candidatePaths(relativePath)) {
+      // Normalise and ensure the resolved path stays inside the upload root.
+      const absolutePath = resolve(this.root, candidate);
+      if (absolutePath !== this.root && !absolutePath.startsWith(rootWithSep)) {
+        // Never serve outside the root; skip this candidate (an attacker's
+        // "../../etc/passwd" simply exhausts the list and 404s).
+        this.logger.warn(`Blocked path traversal attempt: ${candidate}`);
+        continue;
       }
-    } catch {
-      throw new NotFoundException('File not found');
+      try {
+        const info = await stat(absolutePath);
+        if (info.isFile()) return absolutePath;
+      } catch {
+        // Missing at this candidate — try the next.
+      }
     }
 
-    return absolutePath;
+    throw new NotFoundException('File not found');
+  }
+
+  /**
+   * Paths to try for a stored reference, current scheme first. Legacy CI4 rows
+   * (migrated from the old CRM, which share this database) stored a path relative
+   * to WRITEPATH, typically prefixed "uploads/". After the one-time file
+   * migration those files live directly under this uploads root WITHOUT that
+   * prefix, so we also try the prefix-stripped form. Every candidate still passes
+   * through the uploads-root traversal guard in resolveAbsolute.
+   */
+  private candidatePaths(relativePath: string): string[] {
+    const cleaned = relativePath.replace(/^[./\\]+/, '');
+    const candidates = new Set<string>([relativePath, cleaned]);
+    const stripped = cleaned.replace(/^uploads[/\\]/i, '');
+    if (stripped !== cleaned) candidates.add(stripped);
+    return [...candidates];
   }
 
   /**

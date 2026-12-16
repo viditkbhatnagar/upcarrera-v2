@@ -1,5 +1,5 @@
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsString, Min } from 'class-validator';
+import { IsInt, IsOptional, IsString, Matches, Min } from 'class-validator';
 
 /**
  * Query params for GET /students — pagination + optional filters.
@@ -100,4 +100,20 @@ export class ListStudentsDto {
   @IsOptional()
   @IsString()
   search?: string;
+
+  /**
+   * Enrolment-date range (inclusive, YYYY-MM-DD) for day/month-wise access on the
+   * Student Directory (Sharon). Either bound is optional. Filters
+   * students.enrollment_date — the date column the list already displays. Students
+   * with no enrolment date don't match a date range.
+   */
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'from_date must be YYYY-MM-DD' })
+  from_date?: string;
+
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{4}-\d{2}-\d{2}$/, { message: 'to_date must be YYYY-MM-DD' })
+  to_date?: string;
 }
