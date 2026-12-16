@@ -6,6 +6,7 @@ import { FilesModule } from '../files/files.module';
 import { ApplicationWorkflowService } from './application-workflow.service';
 import { ApplicationPaymentsService } from './application-payments.service';
 import { SaReviewService } from './sa-review.service';
+import { PaymentPlanService } from './payment-plan.service';
 import { ApplicationWorkflowController } from './application-workflow.controller';
 import { ApplicationPaymentsController } from './application-payments.controller';
 import { MeAccessController } from './me-access.controller';
@@ -26,6 +27,6 @@ import { MeAccessController } from './me-access.controller';
     ApplicationPaymentsController,
     MeAccessController,
   ],
-  providers: [ApplicationWorkflowService, ApplicationPaymentsService, SaReviewService],
+  providers: [ApplicationWorkflowService, ApplicationPaymentsService, SaReviewService, PaymentPlanService],
 })
 export class WorkflowModule {}

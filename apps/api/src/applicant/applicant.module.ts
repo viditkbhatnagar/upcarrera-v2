@@ -21,6 +21,8 @@ import { ApplicantLookupsService } from './applicant-lookups.service';
 import { ApplicantSessionController } from './controllers/applicant-session.controller';
 import { ApplicantPublicController } from './controllers/applicant-public.controller';
 import { ApplicationsFormController } from './controllers/applications-form.controller';
+import { PublicReceiptController } from './controllers/public-receipt.controller';
+import { PublicReceiptService } from './public-receipt.service';
 
 /**
  * WS5 (AP03) — magic link + the public student application form.
@@ -46,9 +48,11 @@ import { ApplicationsFormController } from './controllers/applications-form.cont
     ApplicantSessionController,
     ApplicantPublicController,
     ApplicationsFormController,
+    PublicReceiptController,
   ],
+  // ApplicantConfig comes from WorkflowCoreModule (one instance, shared with the
+  // receipt-link service).
   providers: [
-    ApplicantConfig,
     ApplicantSessionService,
     ApplicantSessionGuard,
     ApplicantThrottlerGuard,
@@ -61,6 +65,7 @@ import { ApplicationsFormController } from './controllers/applications-form.cont
     ApplicationDocumentsService,
     ApplicationPdfService,
     ApplicantLookupsService,
+    PublicReceiptService,
   ],
 })
 export class ApplicantModule {}

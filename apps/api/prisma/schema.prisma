@@ -1420,6 +1420,11 @@ model application_payment {
   status               String    @default("pending") @db.VarChar(16)
   entered_by           Int
   entered_at           DateTime  @db.DateTime(0)
+  /// Who uploaded the receipt (migration 010): 'counsellor' (Record Payment, the
+  /// default and every pre-010 row) or 'student' (the Upload Payment Receipt link).
+  uploaded_by_type     String    @default("counsellor") @db.VarChar(16)
+  /// The application_magic_link (purpose 'receipt') a student upload came through.
+  source_link_id       Int?
   verified_by          Int?
   verified_at          DateTime? @db.DateTime(0)
   bank_credit_date     DateTime? @db.Date
@@ -1804,4 +1809,41 @@ model counsellor_resource {
   deleted_at      DateTime? @db.DateTime(0)
 
   @@index([status, category, sort_order], map: "idx_cresource_status_category")
+}
+
+/// The payment plan a counsellor builds and sends (payment-first admission flow,
+/// migration 010). One plan per application; editing replaces its items. Either an
+/// instalment plan (items carry the registration fee + each instalment) or a
+/// third-party loan (lender fields; the registration fee to pay now still shows).
+model application_payment_plan {
+  id             Int       @id @default(autoincrement())
+  application_id Int       @unique(map: "uq_app_payment_plan_application")
+  plan_type      String    @default("instalment") @db.VarChar(16)
+  amount_now     Decimal   @db.Decimal(10, 2)
+  total_amount   Decimal?  @db.Decimal(10, 2)
+  lender_name    String?   @db.VarChar(120)
+  loan_reference String?   @db.VarChar(100)
+  loan_amount    Decimal?  @db.Decimal(10, 2)
+  loan_status    String?   @db.VarChar(32)
+  loan_notes     String?   @db.VarChar(1000)
+  sent_at        DateTime? @db.DateTime(0)
+  send_count     Int       @default(0)
+  created_by     Int?
+  created_at     DateTime  @db.DateTime(0)
+  updated_by     Int?
+  updated_at     DateTime? @db.DateTime(0)
+}
+
+/// One line of a payment plan (registration fee or an instalment), in order.
+model application_payment_plan_item {
+  id         Int       @id @default(autoincrement())
+  plan_id    Int
+  seq        Int
+  label      String    @db.VarChar(100)
+  kind       String    @default("instalment") @db.VarChar(16)
+  amount     Decimal   @db.Decimal(10, 2)
+  due_date   DateTime? @db.Date
+  created_at DateTime  @db.DateTime(0)
+
+  @@index([plan_id, seq], map: "idx_app_plan_item_plan")
 }

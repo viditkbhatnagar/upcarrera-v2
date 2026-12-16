@@ -62,6 +62,11 @@ const ALL_VARS: Record<string, string> = {
   pdf_filename: 'application.pdf',
   balance_due: 'Rs 45,000',
   balance_due_date: '30 Nov 2026',
+  // Payment plan / receipt emails (spec stage 2).
+  amount: 'Rs 5,000',
+  plan_html: '<table><tr><td>Registration fee</td><td>Rs 5,000</td></tr></table>',
+  upi_html: '<p>UPI ID: upcarrera@okicici</p>',
+  receipt_link: 'https://admin.upcarrera.com/pay#t=abc',
 };
 
 const EXPECTED_TEMPLATES: EmailTemplateKey[] = [
@@ -74,7 +79,11 @@ const EXPECTED_TEMPLATES: EmailTemplateKey[] = [
   'fee-verified',
   'password-reset-otp',
   'payment-confirmed',
+  'payment-plan',
   'payment-rejected',
+  'payment-verified-student',
+  'receipt-received',
+  'receipt-rejected-student',
   'user-invite',
 ];
 

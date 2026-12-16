@@ -102,6 +102,25 @@ export class ApplicationsFormController {
     return this.form.reopen(id, dto.reason, user);
   }
 
+  // ---- Download Application Form (spec: the counsellor's main button from
+  // Verification Pending on) ----------------------------------------------------
+
+  @Get(':id/form/pdf')
+  @RequirePermission('crm:applications.view')
+  async downloadFormPdf(
+    @Param('id', ParseIntPipe) id: number,
+    @Res() res: Response,
+  ): Promise<void> {
+    const { buffer, filename } = await this.form.formPdf(id);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': contentDisposition(filename, 'attachment'),
+      'X-Content-Type-Options': 'nosniff',
+      'Cache-Control': 'no-store',
+    });
+    res.send(buffer);
+  }
+
   // ---- scoped document stream ---------------------------------------------
 
   @Get(':id/documents/:docId/file')

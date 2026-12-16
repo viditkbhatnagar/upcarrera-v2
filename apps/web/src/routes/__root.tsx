@@ -14,11 +14,17 @@ import { getToken } from "../lib/session";
 
 const PUBLIC_PATHS = new Set(["/", "/login"]);
 
-/** Public (no-auth, no-AppShell) paths: the login/landing set, plus the applicant
- * form under /apply. The applicant form authenticates with its own session, never
- * the staff token, so it must bypass the staff token guard and the AppShell. */
+/** Public (no-auth, no-AppShell) paths: the login/landing set, the applicant form
+ * under /apply, and the student's payment-receipt page /pay. Both student pages
+ * authenticate with their own emailed link, never the staff token, so they must
+ * bypass the staff token guard and the AppShell. */
 function isPublicPath(pathname: string): boolean {
-  return PUBLIC_PATHS.has(pathname) || pathname === "/apply" || pathname.startsWith("/apply/");
+  return (
+    PUBLIC_PATHS.has(pathname) ||
+    pathname === "/apply" ||
+    pathname.startsWith("/apply/") ||
+    pathname === "/pay"
+  );
 }
 
 function NotFoundComponent() {

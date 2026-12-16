@@ -96,7 +96,11 @@ interface ApplicationFormTabProps {
 export function ApplicationFormTab({ app, canCorrect, onSaved }: ApplicationFormTabProps) {
   const appId = app.application_id;
   const stage = app.effective_stage;
-  const notStarted = stage === "lead_added";
+  // Payment-first: the form is sent only once the payment is verified, so a Lead
+  // or a Paid application never has one yet. Payment Pending is NOT listed: an
+  // application started under the old form-first order can sit there WITH a
+  // submitted form, so we fetch and show whatever is actually stored.
+  const notStarted = stage === "lead_added" || stage === "paid";
   const awaitingSubmission = stage === "form_pending";
   const formExpected = !notStarted && !awaitingSubmission;
 
@@ -113,9 +117,11 @@ export function ApplicationFormTab({ app, canCorrect, onSaved }: ApplicationForm
           icon={notStarted ? <Send className="h-6 w-6" /> : <Clock className="h-6 w-6" />}
           title={notStarted ? "No application form yet" : "Waiting for the applicant to submit"}
           hint={
-            notStarted
-              ? "Send the application form link from the Summary tab so the applicant can fill in their details."
-              : "The form link has been sent. Their submitted details will appear here once they complete the form."
+            stage === "paid"
+              ? "The payment is verified. Send the application form from the Overview tab so the applicant can fill in their details."
+              : notStarted
+                ? "The application form is sent once Finance has verified the payment (Paid)."
+                : "The form link has been sent. Their submitted details will appear here once they complete the form."
           }
         />
       </SectionCard>

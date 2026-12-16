@@ -101,6 +101,11 @@ export function TimelineTab({ appId }: { appId: number }) {
                     <span className="text-sm font-semibold text-foreground">{titleFor(entry)}</span>
                     <time className="text-xs text-muted-foreground">{formatDateTime(entry.at)}</time>
                   </div>
+                  {entry.actor_name && (
+                    <div className="mt-0.5 text-xs text-muted-foreground">
+                      by <span className="font-medium text-foreground">{entry.actor_name}</span>
+                    </div>
+                  )}
                   {from && to && from !== to && (
                     <div className="mt-0.5 text-xs text-muted-foreground">
                       {from} <span aria-hidden>→</span> {to}

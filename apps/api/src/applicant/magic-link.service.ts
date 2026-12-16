@@ -7,7 +7,6 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { createHash, randomBytes } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import type { applications } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -23,6 +22,8 @@ import { effectiveStage } from '../workflow/stages';
 import { ApplicantConfig } from './applicant-config';
 import { ProgramReferenceService } from './program-reference.service';
 import { ApplicationProgressService } from './application-progress.service';
+import { RECEIPT_LINK_PURPOSE } from './link-purpose';
+import { formatExpiry, generateRawToken, hashToken } from './link-token';
 
 /** Max magic links an application may be issued in a rolling 24h (anti email-bomb). */
 const LINK_CAP_PER_24H = 5;
@@ -36,21 +37,6 @@ export interface IssueLinkResult {
 }
 
 type RevokeReason = 'resend' | 'reopen' | 'email_failed' | 'manual' | 'application_closed';
-
-function generateRawToken(): string {
-  return randomBytes(32).toString('base64url'); // 43-char base64url
-}
-function hashToken(raw: string): string {
-  return createHash('sha256').update(raw).digest('hex'); // 64-char lower hex
-}
-function formatExpiry(date: Date): string {
-  return new Intl.DateTimeFormat('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    timeZone: 'Asia/Kolkata',
-  }).format(date);
-}
 
 /**
  * Issues, inspects and revokes magic links. SECURITY invariants:
@@ -90,13 +76,15 @@ export class MagicLinkService {
     const scope = await this.assertOwnerOrAdmin(user, application);
     this.assertIssuable(application);
 
+    // Payment-first flow: the form is sent only after Finance has verified the
+    // payment (Paid), and resent while it is still Form Pending.
     const stage = effectiveStage(application);
-    if (stage !== 'lead_added' && stage !== 'form_pending') {
+    if (stage !== 'paid' && stage !== 'form_pending') {
       throw new ConflictException(
-        'A magic link can only be sent while the application is awaiting its form.',
+        'The application form can only be sent once the payment is verified (Paid).',
       );
     }
-    const firstSend = stage === 'lead_added';
+    const firstSend = stage === 'paid';
     const purpose = firstSend ? 'initial' : 'resend';
 
     return this.createAndSend({
@@ -141,7 +129,8 @@ export class MagicLinkService {
     await this.loadApplication(applicationId);
     const now = new Date();
     const links = await this.prisma.application_magic_link.findMany({
-      where: { application_id: applicationId },
+      // Form links only — receipt-upload links (purpose 'receipt') have their own lane.
+      where: { application_id: applicationId, purpose: { not: RECEIPT_LINK_PURPOSE } },
       orderBy: { id: 'desc' },
     });
 
@@ -400,6 +389,8 @@ export class MagicLinkService {
         // Revoke that lands while a resend/reopen email is in flight must kill the
         // pending link, otherwise tx2 would still activate it after the Revoke.
         email_status: { in: ['sent', 'pending'] },
+        // Form links only: a receipt-upload link is managed by ReceiptLinkService.
+        purpose: { not: RECEIPT_LINK_PURPOSE },
         ...(exceptId != null ? { id: { not: exceptId } } : {}),
       },
       data: { revoked_at: now, revoke_reason: reason, revoked_by: revokedBy },
@@ -444,7 +435,11 @@ export class MagicLinkService {
     const db = tx ?? this.prisma;
     const since = new Date(Date.now() - DAY_MS);
     const count = await db.application_magic_link.count({
-      where: { application_id: applicationId, created_at: { gte: since } },
+      where: {
+        application_id: applicationId,
+        created_at: { gte: since },
+        purpose: { not: RECEIPT_LINK_PURPOSE },
+      },
     });
     if (count >= LINK_CAP_PER_24H) {
       throw new ConflictException(

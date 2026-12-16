@@ -8,7 +8,8 @@ const STAGE_TONE: Record<Stage, string> = {
   form_pending: "bg-info-soft text-info",
   counsellor_review: "bg-primary-soft text-primary-soft-foreground",
   fee_pending: "bg-warning-soft text-warning-foreground",
-  fee_verification: "bg-warning-soft text-warning-foreground",
+  paid: "bg-info-soft text-info",
+  fee_verification: "bg-warning-soft text-warning-foreground", // retired alias
   sa_verification: "bg-info-soft text-info",
   converted: "bg-success-soft text-success",
   rejected: "bg-destructive-soft text-destructive",

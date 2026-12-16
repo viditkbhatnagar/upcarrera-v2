@@ -154,6 +154,8 @@ function buildNav(roleKey: string | null | undefined): NavItem[] {
 
   const isAccounts = roleKey === "accounts";
   const isSA = roleKey === "student_affairs";
+  // Operations / Admission team (migration 009) owns Verification Pending.
+  const isOps = roleKey === "operations";
   const isAdmin = roleKey === "admin" || roleKey === "super_admin";
 
   let items = BASE_ITEMS.map((item) => {
@@ -206,10 +208,13 @@ function buildNav(roleKey: string | null | undefined): NavItem[] {
     items = items.filter((i) => i.to !== "/fees" && i.to !== "/commissions");
   }
 
-  if (isSA || isAdmin) {
+  // The spec's "Verification Pending" tab: every application waiting for the
+  // admission team (Enroll Now / Reject). Student Affairs keeps it during the
+  // hand-over to Operations.
+  if (isOps || isSA || isAdmin) {
     const verificationQueue: NavItem = {
       to: "/students/applications",
-      label: "Verification queue",
+      label: "Verification Pending",
       icon: UserCheck,
       search: { stage: "sa_verification" },
     };

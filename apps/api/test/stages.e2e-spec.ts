@@ -75,11 +75,14 @@ describe('stages.effectiveStage (unit)', () => {
     }
   });
 
-  it('stage numbers: 1-7 for the pipeline, 0 for terminal rejected', () => {
+  it('stage numbers: 1-7 for the payment-first pipeline, 0 for terminal rejected', () => {
     expect(STAGE_NO.lead_added).toBe(1);
     expect(STAGE_NO.converted).toBe(7);
     expect(STAGE_NO.rejected).toBe(0);
-    expect(stageNo('fee_pending')).toBe(4);
+    // Payment Pending is now stage 2 (payment before the form).
+    expect(stageNo('fee_pending')).toBe(2);
+    expect(stageNo('paid')).toBe(3);
+    expect(stageNo('counsellor_review')).toBe(5);
   });
 });
 
@@ -109,13 +112,21 @@ describe('stages.allowedActions (unit)', () => {
     expect(allowedActions(hold(null), ctx({ roleKey: 'counsellor', isOwner: false }))).toEqual([]);
   });
 
-  it('accounts at fee_verification may verify, mismatch and hold', () => {
-    const row = { stage: 'fee_verification', is_converted: null, is_archived: false, status: null, hold_at: null };
-    const actions = allowedActions(row, ctx({ roleKey: 'accounts' }));
-    expect(actions.sort()).toEqual(['hold', 'mismatch', 'verify']);
+  it('accounts at Payment Pending may verify, mismatch and hold (incl. a legacy fee_verification row)', () => {
+    for (const stage of ['fee_pending', 'fee_verification']) {
+      const row = { stage, is_converted: null, is_archived: false, status: null, hold_at: null };
+      const actions = allowedActions(row, ctx({ roleKey: 'accounts' }));
+      expect(actions.sort()).toEqual(['hold', 'mismatch', 'verify']);
+    }
   });
 
-  it('student affairs at sa_verification may approve, send_back, reject and hold', () => {
+  it('operations at Verification Pending may approve, send_back, reject and hold', () => {
+    const row = { stage: 'sa_verification', is_converted: null, is_archived: false, status: null, hold_at: null };
+    const actions = allowedActions(row, ctx({ roleKey: 'operations' }));
+    expect(actions.sort()).toEqual(['approve', 'hold', 'reject', 'send_back']);
+  });
+
+  it('student affairs at sa_verification may approve, send_back, reject and hold (hand-over)', () => {
     const row = { stage: 'sa_verification', is_converted: null, is_archived: false, status: null, hold_at: null };
     const actions = allowedActions(row, ctx({ roleKey: 'student_affairs' }));
     expect(actions.sort()).toEqual(['approve', 'hold', 'reject', 'send_back']);

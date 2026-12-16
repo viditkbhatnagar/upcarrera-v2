@@ -9,13 +9,15 @@ import { IsBooleanString, IsDateString, IsIn, IsInt, IsOptional, IsString, Min }
  */
 export const APPLICATION_STAGES = [
   'lead_added',
+  'fee_pending',
+  'paid',
   'form_pending',
   'counsellor_review',
-  'fee_pending',
-  'fee_verification',
   'sa_verification',
   'converted',
   'rejected',
+  // Retired alias of fee_pending, still accepted so an old bookmark/filter works.
+  'fee_verification',
 ] as const;
 
 export type ApplicationStage = (typeof APPLICATION_STAGES)[number];

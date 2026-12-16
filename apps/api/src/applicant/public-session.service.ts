@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../workflow/audit.service';
 import { effectiveStage } from '../workflow/stages';
+import { RECEIPT_LINK_PURPOSE } from './link-purpose';
 import { ApplicantSessionService } from './applicant-session.service';
 import { ApplicantContext } from './applicant-context';
 
@@ -45,7 +46,8 @@ export class PublicSessionService {
     const link = await this.prisma.application_magic_link.findUnique({
       where: { token_hash: hashToken(rawToken) },
     });
-    if (!link) {
+    // A receipt-upload token can never open the application form (separate lane).
+    if (!link || link.purpose === RECEIPT_LINK_PURPOSE) {
       throw new NotFoundException({ message: 'This link is not valid.', code: 'LINK_INVALID' });
     }
 

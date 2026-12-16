@@ -78,6 +78,25 @@ export class ApplicantConfig {
     return `${this.portalUrl}#t=${rawToken}`;
   }
 
+  /** The portal's origin (https://admissions.upcarrera.com), shared by every public page. */
+  get portalOrigin(): string {
+    return new URL(this.portalUrl).origin;
+  }
+
+  /**
+   * The student's "Upload Payment Receipt" page on the same portal origin. Like
+   * the form link, the raw token rides in the URL fragment so it never reaches a
+   * server log.
+   */
+  buildReceiptUrl(rawToken: string): string {
+    return `${this.portalOrigin}/pay#t=${rawToken}`;
+  }
+
+  /** An absolute URL for a public API path on the portal origin (nginx proxies /api). */
+  publicApiUrl(path: string): string {
+    return `${this.portalOrigin}/api${path.startsWith('/') ? path : `/${path}`}`;
+  }
+
   /** The link's absolute expiry from `now` (UTC — Prisma stores UTC). */
   expiresAt(now: Date = new Date()): Date {
     return new Date(now.getTime() + this.magicLinkTtlHours * HOUR_MS);

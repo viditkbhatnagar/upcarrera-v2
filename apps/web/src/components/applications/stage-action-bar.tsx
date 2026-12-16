@@ -2,9 +2,38 @@
 // `allowed_actions` — never hard-coded per stage/role. `correct` is excluded here
 // because it is surfaced as inline editing in the Application Form tab. The page
 // owns the dialogs and receives the chosen action through onAction.
-import { Lock } from "lucide-react";
+import { Info, Lock } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { ACTION_META, type WorkflowAction } from "./stage-model";
+
+/**
+ * A one-line status above the action bar, for states that are a LABEL inside a
+ * stage rather than a stage of their own (spec: "Receipt submitted – awaiting
+ * verification" in Payment Pending; "With admission team for verification").
+ */
+export function StageNote({
+  tone = "info",
+  children,
+}: {
+  tone?: "info" | "muted";
+  children: React.ReactNode;
+}) {
+  return (
+    <div
+      role="status"
+      className={cn(
+        "flex items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-medium",
+        tone === "info"
+          ? "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-500/30 dark:bg-sky-500/10 dark:text-sky-200"
+          : "border-border bg-muted/40 text-muted-foreground",
+      )}
+    >
+      <Info className="h-4 w-4 shrink-0" />
+      {children}
+    </div>
+  );
+}
 
 interface StageActionBarProps {
   actions: WorkflowAction[];
@@ -15,7 +44,9 @@ interface StageActionBarProps {
 }
 
 const BAR_ORDER: WorkflowAction[] = [
+  "send_plan",
   "send_form",
+  "resend_plan",
   "mark_form_received",
   "accept",
   "record_payment",

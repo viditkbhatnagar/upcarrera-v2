@@ -1,16 +1,20 @@
 import type { Stage } from "@/lib/api/applications";
 
 /**
- * DISPLAY-LAYER ONLY: Sharon's counsellor tab labels -> backend workflow stages.
- * The backend state machine is unchanged; edit this table to regroup the tabs.
+ * Counsellor tabs -> backend workflow stages, one tab per stage in the
+ * payment-first order (developer note, 16 Dec 2026). Each tab is now the real
+ * stage it names: previously "Paid" showed fee_verification (a receipt still
+ * WAITING for Finance) and "Approval Waiting" lumped the counsellor's own review
+ * together with the admission team's verification.
  * Order here is the on-screen tab order ("All" is appended by the screen).
  */
 export const TABS: readonly { label: string; stages: readonly Stage[] }[] = [
   { label: "Lead", stages: ["lead_added"] },
   { label: "Payment Pending", stages: ["fee_pending"] },
-  { label: "Paid", stages: ["fee_verification"] },
+  { label: "Paid", stages: ["paid"] },
   { label: "Form Pending", stages: ["form_pending"] },
-  { label: "Approval Waiting", stages: ["counsellor_review", "sa_verification"] },
+  { label: "Form Submitted", stages: ["counsellor_review"] },
+  { label: "Verification Pending", stages: ["sa_verification"] },
   { label: "Enrolled", stages: ["converted"] },
   { label: "Rejected", stages: ["rejected"] },
 ];

@@ -25,10 +25,6 @@ import { ApiError } from "@/lib/api";
 import {
   getApplication,
   getPayments,
-  acceptApplication,
-  sendForm,
-  markFormReceived,
-  convertApplication,
   applicationKeys,
   type ApplicationDetail,
   type WorkflowAction,
@@ -36,7 +32,17 @@ import {
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { STAGE_META } from "@/components/applications/stage-model";
 import { StageStepper } from "@/components/applications/stage-stepper";
-import { StageActionBar } from "@/components/applications/stage-action-bar";
+import { StageActionBar, StageNote } from "@/components/applications/stage-action-bar";
+import {
+  CONFIRM_COPY,
+  confirmSuccessMessage,
+  isConfirmAction,
+  PLAN_ACTIONS,
+  runConfirmAction,
+  type ConfirmAction,
+} from "@/components/applications/stage-confirm";
+import { PaymentPlanCard, PaymentPlanDialog, usePaymentPlan } from "@/components/applications/payment-plan";
+import { DownloadFormButton, hasSubmittedForm } from "@/components/applications/download-form-button";
 import { SummaryTab } from "@/components/applications/summary-tab";
 import { MagicLinkCard } from "@/components/applications/magic-link-card";
 import { ApplicationFormTab } from "@/components/applications/application-form-tab";
@@ -82,38 +88,9 @@ type DialogKind =
   | "verify"
   | "mismatch"
   | "record"
+  | "plan"
   | null;
 
-type ConfirmAction = Extract<
-  WorkflowAction,
-  "accept" | "send_form" | "mark_form_received" | "convert"
->;
-
-const CONFIRM_COPY: Record<
-  ConfirmAction,
-  { title: string; description: string; confirmLabel: string; destructive?: boolean }
-> = {
-  accept: {
-    title: "Accept application?",
-    description: "The application moves to Registration Fee so the fee can be recorded.",
-    confirmLabel: "Accept",
-  },
-  send_form: {
-    title: "Send the application form?",
-    description: "Marks the form as sent and moves the lead to Form Pending.",
-    confirmLabel: "Send form",
-  },
-  mark_form_received: {
-    title: "Mark the form as received?",
-    description: "Moves the application into Counsellor Review.",
-    confirmLabel: "Mark received",
-  },
-  convert: {
-    title: "Convert to student?",
-    description: "Creates the student record from this application. This cannot be undone.",
-    confirmLabel: "Convert",
-  },
-};
 
 function ApplicationProfilePage() {
   const { appId } = Route.useParams();
@@ -139,6 +116,7 @@ function ApplicationProfilePage() {
     queryFn: () => getPayments(id as number),
     enabled: id != null && !!app,
   });
+  const planQuery = usePaymentPlan(id ?? 0, id != null && !!app);
 
   const [dialog, setDialog] = useState<DialogKind>(null);
   const [confirm, setConfirm] = useState<ConfirmAction | null>(null);
@@ -149,6 +127,7 @@ function ApplicationProfilePage() {
     qc.invalidateQueries({ queryKey: applicationKeys.timeline(id) });
     qc.invalidateQueries({ queryKey: applicationKeys.documents(id) });
     qc.invalidateQueries({ queryKey: applicationKeys.payments(id) });
+    qc.invalidateQueries({ queryKey: applicationKeys.paymentPlan(id) });
     qc.invalidateQueries({ queryKey: applicationKeys.list });
     qc.invalidateQueries({ queryKey: applicationKeys.queue });
   };
@@ -156,19 +135,10 @@ function ApplicationProfilePage() {
   const confirmMutation = useMutation({
     mutationFn: (action: ConfirmAction) => {
       if (id == null) throw new ApiError("Invalid application.", 400);
-      switch (action) {
-        case "accept":
-          return acceptApplication(id);
-        case "send_form":
-          return sendForm(id);
-        case "mark_form_received":
-          return markFormReceived(id);
-        case "convert":
-          return convertApplication(id);
-      }
+      return runConfirmAction(action, id);
     },
-    onSuccess: () => {
-      toast.success("Done.");
+    onSuccess: (result) => {
+      toast.success(confirmSuccessMessage(result));
       setConfirm(null);
       invalidateAll();
     },
@@ -201,15 +171,15 @@ function ApplicationProfilePage() {
         setDialog("sa");
         return;
       case "record_payment":
+        if (pendingPaymentId != null) {
+          toast.error("A receipt is already awaiting verification by Finance.");
+          return;
+        }
         setDialog("record");
         return;
-      case "accept":
-      case "send_form":
-      case "mark_form_received":
-      case "convert":
-        setConfirm(action);
-        return;
       default:
+        if (PLAN_ACTIONS.includes(action)) setDialog("plan");
+        else if (isConfirmAction(action)) setConfirm(action);
         return;
     }
   };
@@ -268,11 +238,25 @@ function ApplicationProfilePage() {
             stageSource={app.stage_source}
             onHold={app.on_hold}
             daysInStage={app.days_in_stage}
+            passedStages={app.passed_stages}
           />
+          {hasSubmittedForm(app) && (
+            <div className="flex justify-end">
+              <DownloadFormButton appId={app.application_id} fileName={displayId(app)} />
+            </div>
+          )}
+          {/* Spec: a receipt does not move the stage; it is a label inside Payment Pending. */}
+          {app.effective_stage === "fee_pending" && pendingPaymentId != null && (
+            <StageNote tone="info">Receipt submitted – awaiting verification by Finance</StageNote>
+          )}
           <StageActionBar
             actions={app.allowed_actions}
             onAction={onAction}
-            disabledActions={pendingPaymentId == null ? ["verify", "mismatch"] : []}
+            disabledActions={[
+              ...(pendingPaymentId == null ? (["verify", "mismatch"] as const) : []),
+              // One receipt at a time: Finance must verify or reject the pending one.
+              ...(pendingPaymentId != null ? (["record_payment"] as const) : []),
+            ]}
           />
 
           <Tabs defaultValue="summary">
@@ -316,13 +300,14 @@ function ApplicationProfilePage() {
                 onChanged={invalidateAll}
               />
             </TabsContent>
-            <TabsContent value="fee" className="mt-5">
+            <TabsContent value="fee" className="mt-5 space-y-4">
+              <PaymentPlanCard plan={planQuery.data} />
               <RegistrationFeeTab
                 payments={paymentsQuery.data?.items ?? []}
                 legacyFee={paymentsQuery.data?.legacy_fee ?? null}
                 loading={paymentsQuery.isLoading}
                 error={paymentsQuery.isError ? paymentsQuery.error : null}
-                canRecord={app.allowed_actions.includes("record_payment")}
+                canRecord={app.allowed_actions.includes("record_payment") && pendingPaymentId == null}
                 onRecordPayment={() => setDialog("record")}
               />
             </TabsContent>
@@ -332,6 +317,13 @@ function ApplicationProfilePage() {
           </Tabs>
 
           {/* Dialogs */}
+          <PaymentPlanDialog
+            appId={app.application_id}
+            open={dialog === "plan"}
+            onOpenChange={(o) => setDialog(o ? "plan" : null)}
+            existing={planQuery.data}
+            onSaved={invalidateAll}
+          />
           <ReopenDialog
             appId={app.application_id}
             open={dialog === "reopen"}

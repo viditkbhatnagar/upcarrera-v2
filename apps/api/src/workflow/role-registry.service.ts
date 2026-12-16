@@ -19,6 +19,10 @@ export const REQUIRED_ROLE_KEYS = [
 
 export type RoleKey =
   | (typeof REQUIRED_ROLE_KEYS)[number]
+  // Operations / Admission team (migration 009). OPTIONAL on purpose — NOT in
+  // REQUIRED_ROLE_KEYS — so the API still boots before 009 is applied; until then
+  // Student Affairs keeps doing verification (stages.ts OWNER_ROLES).
+  | 'operations'
   | 'telecaller'
   | 'teacher'
   | 'student'

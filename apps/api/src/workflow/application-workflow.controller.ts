@@ -6,6 +6,7 @@ import {
   ParseIntPipe,
   Patch,
   Post,
+  Put,
   UploadedFile,
   UseGuards,
   UseInterceptors,
@@ -19,6 +20,8 @@ import { ApplicationAccessGuard } from './application-access.guard';
 import { ApplicationWorkflowService } from './application-workflow.service';
 import { ApplicationPaymentsService } from './application-payments.service';
 import { SaReviewService } from './sa-review.service';
+import { PaymentPlanService } from './payment-plan.service';
+import { SavePaymentPlanDto } from './dto/payment-plan.dto';
 import type { AccessUser } from './record-access.service';
 import {
   AcceptApplicationDto,
@@ -44,6 +47,7 @@ export class ApplicationWorkflowController {
     private readonly workflow: ApplicationWorkflowService,
     private readonly payments: ApplicationPaymentsService,
     private readonly saReview: SaReviewService,
+    private readonly paymentPlan: PaymentPlanService,
   ) {}
 
   // ---- detail reads --------------------------------------------------------
@@ -71,8 +75,29 @@ export class ApplicationWorkflowController {
 
   // ---- counsellor stage actions --------------------------------------------
 
-  // Early funnel (interim, owner/admin until the magic link lands): make stages
-  // 1-2 reachable by hand. lead_added -> form_pending -> counsellor_review.
+  // The payment plan (spec stage 2). PUT = Save & Send: on a Lead it saves the
+  // plan, emails the student and moves to Payment Pending; while Payment Pending
+  // it edits + resends. GET returns the current plan (or null).
+  @Get(':id/payment-plan')
+  @RequirePermission('crm:applications.view')
+  @ResponseMessage('Payment plan fetched')
+  getPaymentPlan(@Param('id', ParseIntPipe) id: number) {
+    return this.paymentPlan.get(id);
+  }
+
+  @Put(':id/payment-plan')
+  @RequirePermission('crm:applications.edit')
+  @ResponseMessage('Payment plan saved')
+  savePaymentPlan(
+    @Param('id', ParseIntPipe) id: number,
+    @Body() dto: SavePaymentPlanDto,
+    @CurrentUser() user: AccessUser,
+  ) {
+    return this.paymentPlan.saveAndSend(id, dto, user);
+  }
+
+  // Paid -> Form Pending without an email (Admin escape hatch; the counsellor's
+  // Send Application Form goes through the magic-link endpoint, which emails).
   @Post(':id/send-form')
   @RequirePermission('crm:applications.edit')
   @ResponseMessage('Form marked as sent')

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
@@ -10,7 +11,11 @@ import { PrismaService } from '../prisma/prisma.service';
 import { UserInviteService } from '../integrations/user-invite.service';
 import { PermissionsGuard } from '../common/guards/permissions.guard';
 import { UserStateService } from '../common/user-state.service';
-import { RecordAccessService } from '../workflow/record-access.service';
+import { RecordAccessService, type AccessUser } from '../workflow/record-access.service';
+import { StorageService } from '../files/storage.service';
+import type { UploadedFileType } from '../files/uploaded-file.type';
+import { sniffProofMime } from '../workflow/proof-file';
+import { SETTING_UPI_ID, SETTING_UPI_QR } from '../workflow/admission/payment-settings.service';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UpdateUserDto } from './dto/update-user.dto';
 import { ResetPasswordDto, ChangePasswordDto } from './dto/password.dto';
@@ -43,6 +48,10 @@ export interface Paginated<T> {
  *  - delete = set `deleted_at` to a JS Date (never hard-delete)
  *  - create/update set created_at/updated_at explicitly from a JS Date
  */
+/** A UPI virtual payment address: handle@psp (e.g. upcarrera@okicici). */
+const UPI_ID_RE = /^[a-zA-Z0-9._-]{2,256}@[a-zA-Z][a-zA-Z0-9.-]{1,64}$/;
+const MAX_QR_BYTES = 2 * 1024 * 1024;
+
 @Injectable()
 export class PlatformService {
   constructor(
@@ -50,6 +59,7 @@ export class PlatformService {
     private readonly userState: UserStateService,
     private readonly access: RecordAccessService,
     private readonly invite: UserInviteService,
+    private readonly storage: StorageService,
   ) {}
 
   /**
@@ -565,8 +575,25 @@ export class PlatformService {
 
   async updateSettings(
     settings: Record<string, string | number | boolean | null>,
+    user?: AccessUser,
   ): Promise<Record<string, string | null>> {
     const now = new Date();
+
+    // The payment details are what students PAY INTO, so only Admin/Super Admin
+    // may change them (the legacy settings route has no permission slug). The QR
+    // image is set only through the validated upload (uploadPaymentQr).
+    if (SETTING_UPI_QR in settings) {
+      throw new BadRequestException('Upload the UPI QR code image instead of setting it directly.');
+    }
+    if (SETTING_UPI_ID in settings) {
+      await this.assertAdmin(user);
+      const raw = settings[SETTING_UPI_ID];
+      const upi = raw == null ? '' : String(raw).trim();
+      if (upi && !UPI_ID_RE.test(upi)) {
+        throw new BadRequestException('Enter a valid UPI ID, e.g. upcarrera@okicici.');
+      }
+      settings = { ...settings, [SETTING_UPI_ID]: upi || null };
+    }
 
     // Upsert each item by `item`. The legacy table has no unique constraint declared
     // in Prisma, so look the row up by item and create/update accordingly.
@@ -586,6 +613,45 @@ export class PlatformService {
     }
 
     return this.getSettings();
+  }
+
+  /** POST /settings/payment-qr — the UPI QR image shown in the payment email (Admin). */
+  async uploadPaymentQr(
+    file: UploadedFileType | undefined,
+    user: AccessUser,
+  ): Promise<Record<string, string | null>> {
+    await this.assertAdmin(user);
+    if (!file?.buffer?.length) throw new BadRequestException('Choose a QR code image.');
+    if (file.size > MAX_QR_BYTES) throw new BadRequestException('The QR image must be 2MB or smaller.');
+    const mime = sniffProofMime(file.buffer);
+    if (mime !== 'image/png' && mime !== 'image/jpeg') {
+      throw new BadRequestException('The QR code must be a PNG or JPG image.');
+    }
+    const path = await this.storage.save(file.buffer, 'settings', file.originalname || 'upi-qr.png');
+    const previous = await this.prisma.settings.findFirst({ where: { item: SETTING_UPI_QR } });
+    await this.updateSettingsRaw({ [SETTING_UPI_QR]: path });
+    if (previous?.value && previous.value !== path) await this.storage.delete(previous.value);
+    return this.getSettings();
+  }
+
+  private async assertAdmin(user: AccessUser | undefined): Promise<void> {
+    const scope = await this.access.scopeFor(user);
+    if (scope.scope !== 'all') {
+      throw new ForbiddenException('Only an administrator can change the payment details.');
+    }
+  }
+
+  /** Upsert raw item/value pairs (no payment-key checks — internal use only). */
+  private async updateSettingsRaw(values: Record<string, string | null>): Promise<void> {
+    const now = new Date();
+    for (const [item, value] of Object.entries(values)) {
+      const existing = await this.prisma.settings.findFirst({ where: { item } });
+      if (existing) {
+        await this.prisma.settings.update({ where: { id: existing.id }, data: { value, updated_on: now } });
+      } else {
+        await this.prisma.settings.create({ data: { item, value, updated_on: now } });
+      }
+    }
   }
 
   // ---------------------------------------------------------------------------

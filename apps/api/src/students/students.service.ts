@@ -61,6 +61,14 @@ import { istYear } from '../workflow/ist-date';
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 20;
 
+/** Stages before the student submits the form, where the owner may edit directly. */
+const DIRECT_EDIT_STAGES: ReadonlySet<Stage> = new Set<Stage>([
+  'lead_added',
+  'fee_pending',
+  'paid',
+  'form_pending',
+]);
+
 /** admission_status value for a dropped-out student (legacy dropout pipeline). */
 const ADMISSION_STATUS_DROPOUT = 4;
 
@@ -1637,6 +1645,21 @@ export class StudentsService {
         })
       : null;
 
+    // Spec item 11: the tracker ticks ONLY the stages this application actually
+    // passed (a Rejected application must not show Enrolled ticked). Derived from
+    // its real stage history; every application starts as a Lead.
+    const moves = await this.prisma.application_stage_log.findMany({
+      where: { application_id: applicationId },
+      select: { from_stage: true, to_stage: true },
+    });
+    const passed = new Set<string>(['lead_added']);
+    for (const m of moves) {
+      for (const st of [m.from_stage, m.to_stage]) {
+        if (st) passed.add(st === 'fee_verification' ? 'fee_pending' : st);
+      }
+    }
+    passed.delete('rejected');
+
     return {
       ...decorated,
       effective_stage: decorated.stage,
@@ -1653,6 +1676,7 @@ export class StudentsService {
         consultant_name: decorated.consultant_name,
       },
       allowed_actions: actions,
+      passed_stages: [...passed],
     };
   }
 
@@ -2876,13 +2900,36 @@ export class StudentsService {
     if (opts.adminOnly) {
       throw new ForbiddenException('Only an administrator can perform this action.');
     }
+    // Direct edits are the OWNING counsellor's (or a team view's) — never a
+    // stage-scoped role. Finance/Operations can now SEE every application, so
+    // this keeps them read-only here, exactly as before they could see it.
+    if (scope.scope !== 'owners') {
+      throw new ForbiddenException('Only the counsellor can edit this application directly.');
+    }
+    // Editable until the student submits the form (payment-first order: Lead,
+    // Payment Pending, Paid, Form Pending). After that, corrections are audited.
     const eff = effectiveStage(application);
-    if (eff !== 'lead_added' && eff !== 'form_pending') {
+    const formAlreadySubmitted =
+      eff === 'fee_pending' && (await this.hasSubmittedForm(application.application_id));
+    if (!DIRECT_EDIT_STAGES.has(eff) || formAlreadySubmitted) {
       throw new ForbiddenException(
         'This application can no longer be edited directly; use corrections or the stage actions.',
       );
     }
     return scope;
+  }
+
+  /**
+   * Whether the student's form was ever submitted/confirmed. Payment Pending is
+   * before the form in the new order, but an application started under the OLD
+   * form-first order sits there with its form already submitted and confirmed —
+   * that data must only change through the audited corrections path.
+   */
+  private async hasSubmittedForm(applicationId: number): Promise<boolean> {
+    const n = await this.prisma.application_stage_log.count({
+      where: { application_id: applicationId, event: { in: ['form_received', 'accepted'] } },
+    });
+    return n > 0;
   }
 
   /**

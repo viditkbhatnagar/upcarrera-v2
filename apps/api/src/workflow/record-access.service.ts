@@ -9,6 +9,7 @@ import {
   effectiveStage,
   effectiveStageWhere,
   Stage,
+  STAGES,
   StageRow,
 } from './stages';
 
@@ -39,6 +40,17 @@ interface CacheEntry {
 
 /** scopeFor re-reads the role FRESH from the DB, cached only this long. */
 const SCOPE_TTL_MS = 60_000;
+
+/** Every effective stage (the retired fee_verification alias is never effective). */
+const VISIBLE_STAGES: readonly Stage[] = STAGES.filter((s) => s !== 'fee_verification');
+
+/**
+ * Where a stage-scoped role may open or change application DOCUMENT FILES (see
+ * assertCanViewDocuments). Roles not listed keep their plain stage scope.
+ */
+const DOC_STAGES: Readonly<Record<string, readonly Stage[]>> = {
+  accounts: ['fee_pending', 'converted'],
+};
 
 /**
  * Server-side record (row) access for applications (QA AP04). It NEVER trusts the
@@ -113,8 +125,13 @@ export class RecordAccessService {
         return { scope: 'owners', ids: await this.teamLeaderIds(id), ...base };
       case 'manager':
         return { scope: 'owners', ids: await this.managerIds(id), ...base };
+      // Spec: Finance and Operations SEE every application (read-only outside
+      // their own step). Deliberately a 'stages' scope listing EVERY stage, not
+      // 'all': 'all' is how the code recognises Admin, so using it would silently
+      // grant Finance/Operations admin powers (corrections, every action).
       case 'accounts':
-        return { scope: 'stages', stages: ['fee_verification'], ...base };
+      case 'operations':
+        return { scope: 'stages', stages: [...VISIBLE_STAGES], ...base };
       case 'student_affairs':
         return {
           scope: 'stages',
@@ -336,11 +353,37 @@ export class RecordAccessService {
         where: { application_id: applicationId, deleted_at: null },
       });
       if (liveApplications > 0) {
-        await this.assertCanView(user, applicationId); // 403 out of scope
+        await this.assertCanViewDocuments(user, applicationId); // 403 out of scope
         return;
       }
     }
     throw new ForbiddenException('Access denied');
+  }
+
+  /**
+   * Opening or changing an application's DOCUMENT FILES (Aadhaar, marksheets,
+   * photo...). assertCanView, plus: a stage-scoped role listed in DOC_STAGES may
+   * touch the files only at those stages. Finance SEES every application now, but
+   * only needs documents for a receipt (Payment Pending) and on an enrolled
+   * student's profile (Sharon's request); the document LIST stays visible as
+   * metadata. Owners/Admin are unchanged; Operations verifies documents, so it is
+   * not limited.
+   */
+  async assertCanViewDocuments(user: AccessUser, applicationId: number): Promise<void> {
+    await this.assertCanView(user, applicationId);
+    const scope = await this.scopeFor(user);
+    if (scope.scope !== 'stages') return;
+    const allowed = DOC_STAGES[scope.roleKey ?? ''];
+    if (!allowed) return;
+    const app = await this.prisma.applications.findFirst({
+      where: { application_id: applicationId, deleted_at: null },
+      select: { stage: true, is_converted: true, is_archived: true, status: true },
+    });
+    if (!app || !allowed.includes(effectiveStage(app))) {
+      throw new ForbiddenException(
+        'You can see this application, but its documents are not available to your role at this stage.',
+      );
+    }
   }
 
   /**

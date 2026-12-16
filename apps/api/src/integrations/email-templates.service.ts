@@ -20,7 +20,12 @@ export type EmailTemplateKey =
   | 'fee-verified'
   | 'payment-confirmed'
   | 'payment-rejected'
-  | 'email-updated';
+  | 'email-updated'
+  // Payment-first admission flow (student-facing).
+  | 'payment-plan'
+  | 'receipt-received'
+  | 'payment-verified-student'
+  | 'receipt-rejected-student';
 
 export interface RenderedEmail {
   subject: string;
@@ -42,8 +47,17 @@ const TITLE = /<title>([\s\S]*?)<\/title>/i;
  * covers every current and future template centrally, so no call site may skip it.
  */
 const RAW_URL_KEYS: ReadonlySet<string> = new Set(['magic_link']);
+/**
+ * Keys ending in `_html` are SERVER-BUILT markup fragments (the payment-plan table,
+ * the optional UPI/QR block). They render raw, so their builders MUST pass every
+ * user/staff-typed value through escapeHtml themselves — see
+ * workflow/payment-email-fragments.ts, the only producer. Never put a raw
+ * user-typed string under a `_html` key.
+ */
 function isRawUrlKey(key: string): boolean {
-  return RAW_URL_KEYS.has(key) || key.endsWith('_url') || key.endsWith('_link');
+  return (
+    RAW_URL_KEYS.has(key) || key.endsWith('_url') || key.endsWith('_link') || key.endsWith('_html')
+  );
 }
 
 /**

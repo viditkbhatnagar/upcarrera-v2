@@ -29,8 +29,14 @@ import {
   istDateTime,
   orDash,
 } from './email-vars';
-import { lmsPaidTo, lmsPaymentMode, normalizeTxnRef, effectiveStage } from './stages';
+import { lmsPaidTo, lmsPaymentMode, normalizeTxnRef, effectiveStage, Stage } from './stages';
 import { validateProof } from './proof-file';
+import { ReceiptLinkService } from './admission/receipt-link.service';
+import {
+  AdmissionNotifyService,
+  FINANCE_ROLES,
+  OPERATIONS_ROLES,
+} from './admission/admission-notify.service';
 import { istTodayIso, dateOnly } from './ist-date';
 import {
   RecordPaymentDto,
@@ -62,6 +68,8 @@ export class ApplicationPaymentsService {
     private readonly email: EmailService,
     private readonly templates: EmailTemplatesService,
     private readonly programRef: ProgramReferenceService,
+    private readonly receiptLinks: ReceiptLinkService,
+    private readonly notifier: AdmissionNotifyService,
   ) {}
 
   // ---- counsellor records the registration fee -----------------------------
@@ -81,7 +89,7 @@ export class ApplicationPaymentsService {
     if (!application) throw new NotFoundException('Application not found!');
 
     if (effectiveStage(application) !== 'fee_pending') {
-      throw new ConflictException('The application is not awaiting a registration fee.');
+      throw new ConflictException('The application is not awaiting a payment.');
     }
     this.assertNotOnHold(application); // CRITIQUE #5: no fee entry on a held application
 
@@ -114,8 +122,25 @@ export class ApplicationPaymentsService {
 
     const now = new Date();
 
+    let created: Awaited<ReturnType<typeof this.prisma.application_payment.create>>;
     try {
-      return await this.prisma.$transaction(async (tx) => {
+      created = await this.prisma.$transaction(async (tx) => {
+        // One receipt at a time: the stage no longer moves on a receipt, so a
+        // second one must not be stacked while Finance still has the first
+        // ("Receipt submitted – awaiting verification"); after a rejection a new
+        // one can be recorded. Lock the application row FIRST so two concurrent
+        // submits (double-click, two tabs) serialise here and the second sees the
+        // first's pending row instead of both inserting.
+        await tx.$queryRaw`SELECT application_id FROM applications WHERE application_id = ${applicationId} FOR UPDATE`;
+        const awaiting = await tx.application_payment.count({
+          where: { application_id: applicationId, status: 'pending', deleted_at: null },
+        });
+        if (awaiting > 0) {
+          throw new ConflictException(
+            'A receipt is already awaiting verification by Finance for this application.',
+          );
+        }
+
         const payment = await tx.application_payment.create({
           data: {
             application_id: applicationId,
@@ -139,7 +164,15 @@ export class ApplicationPaymentsService {
           },
         });
 
-        await this.stageEngine.transition(tx, application, 'record_payment', actor, {
+        // Spec: a receipt NEVER moves the stage — the application stays in
+        // Payment Pending ("Receipt submitted – awaiting verification") until
+        // Finance verifies it. Logged for the activity timeline only.
+        await this.stageEngine.logStageEvent(tx, {
+          applicationId,
+          event: 'payment_recorded',
+          fromStage: 'fee_pending',
+          toStage: 'fee_pending',
+          actor,
           refTable: 'application_payment',
           refId: payment.id,
         });
@@ -167,6 +200,16 @@ export class ApplicationPaymentsService {
       }
       throw err;
     }
+
+    // Spec: a receipt upload (either route) notifies the counsellor, Finance and
+    // Operations; the application stays in Payment Pending.
+    await this.notifier.notify(application, {
+      title: 'Receipt submitted – awaiting verification',
+      message: `The counsellor recorded a payment receipt of ${formatInr(dto.amount)} (ref ${dto.txn_ref}).`,
+      counsellor: true,
+      roles: [...FINANCE_ROLES, ...OPERATIONS_ROLES],
+    });
+    return created;
   }
 
   /**
@@ -301,6 +344,9 @@ export class ApplicationPaymentsService {
         consultant_id: counsellorId,
         consultant_name: counsellorId != null ? (nameById.get(counsellorId) ?? null) : null,
         proof_url: `/api/application-payments/${r.id}/proof`,
+        // Spec: Finance sees who uploaded the receipt (student or counsellor).
+        uploaded_by:
+          (r as { uploaded_by_type?: string }).uploaded_by_type === 'student' ? 'Student' : 'Counsellor',
       };
     });
   }
@@ -345,10 +391,19 @@ export class ApplicationPaymentsService {
     const application = await this.loadApplication(payment.application_id);
     this.assertNotOnHold(application); // CRITIQUE #5: no verify on a held application
 
-    // CRITIQUE #5: only Accounts (the fee_verification owner) or Admin may verify.
+    // CRITIQUE #5: only Accounts (Finance) or Admin may verify.
     const scope = await this.access.assertAction(user, application, 'verify');
     const actor = this.actorFor(scope, user);
     const now = new Date();
+
+    // Paid is set ONLY here. An application started under the old form-first
+    // order already had its form confirmed by the counsellor ('accepted'), so it
+    // goes straight to Verification Pending instead of waiting for a form again.
+    const alreadyConfirmed =
+      (await this.prisma.application_stage_log.count({
+        where: { application_id: application.application_id, event: 'accepted' },
+      })) > 0;
+    const to: Stage = alreadyConfirmed ? 'sa_verification' : 'paid';
 
     const updated = await this.prisma.$transaction(async (tx) => {
       const p = await tx.application_payment.update({
@@ -367,6 +422,7 @@ export class ApplicationPaymentsService {
       // Move stage AND mirror the verified values into the legacy LMS columns in
       // one update, using the LMS vocabulary (002 header).
       await this.stageEngine.transition(tx, application, 'verify', actor, {
+        to,
         refTable: 'application_payment',
         refId: payment.id,
         extraData: {
@@ -423,6 +479,21 @@ export class ApplicationPaymentsService {
       },
     );
 
+    // Paid: the receipt link has done its job — retire it so it cannot be reused.
+    await this.receiptLinks.revokeLive(this.prisma, application.application_id, 'paid', actor.userId);
+    await this.notifier.notify(application, {
+      title: 'Payment verified',
+      message:
+        to === 'paid'
+          ? `Finance verified ${formatInr(payment.amount)}. The application is now Paid — send the application form.`
+          : `Finance verified ${formatInr(payment.amount)}. The application moved to Verification Pending.`,
+      counsellor: true,
+      roles: OPERATIONS_ROLES,
+    });
+    await this.receiptLinks.sendStudentEmail(application, 'payment-verified-student', {
+      amount: formatInr(payment.amount),
+    });
+
     return updated;
   }
 
@@ -433,10 +504,16 @@ export class ApplicationPaymentsService {
     const application = await this.loadApplication(payment.application_id);
     this.assertNotOnHold(application); // CRITIQUE #5: no mismatch on a held application
 
-    // CRITIQUE #5: only Accounts (the fee_verification owner) or Admin may flag it.
+    // CRITIQUE #5: only Accounts (Finance) or Admin may reject a receipt.
     const scope = await this.access.assertAction(user, application, 'mismatch');
     const actor = this.actorFor(scope, user);
     const now = new Date();
+    // Spec: the reason is REQUIRED (the counsellor is told why). The DTO enforces
+    // it too; this guards whitespace-only input.
+    const reason = dto.reason?.trim();
+    if (!reason) {
+      throw new BadRequestException('A reason is required to reject a receipt.');
+    }
 
     const updated = await this.prisma.$transaction(async (tx) => {
       const p = await tx.application_payment.update({
@@ -446,14 +523,21 @@ export class ApplicationPaymentsService {
           txn_ref_active: null, // release the number so it can be re-entered
           mismatch_by: actor.userId,
           mismatch_at: now,
-          mismatch_reason: dto.reason,
+          mismatch_reason: reason,
           updated_by: actor.userId,
           updated_at: now,
         },
       });
 
-      await this.stageEngine.transition(tx, application, 'mismatch', actor, {
-        reason: dto.reason,
+      // Spec: a rejected receipt keeps the application in Payment Pending; a new
+      // receipt can then be uploaded. Logged (with the reason) for the timeline.
+      await this.stageEngine.logStageEvent(tx, {
+        applicationId: application.application_id,
+        event: 'fee_mismatch',
+        fromStage: 'fee_pending',
+        toStage: 'fee_pending',
+        actor,
+        reason,
         refTable: 'application_payment',
         refId: payment.id,
       });
@@ -502,6 +586,29 @@ export class ApplicationPaymentsService {
       rejection_reason: dto.reason,
       finance_notes: 'Please correct the issue above and re-submit the payment for verification.',
     });
+    // Spec: the counsellor is notified with the reason, and a new receipt can be
+    // uploaded by either route — the student gets a fresh single-use link.
+    await this.notifier.notify(application, {
+      title: 'Payment receipt rejected',
+      message: `Finance rejected the receipt (${formatInr(payment.amount)}): ${reason}`,
+      counsellor: true,
+      roles: OPERATIONS_ROLES,
+    });
+    try {
+      await this.receiptLinks.issueAndEmail(
+        application,
+        'receipt-rejected-student',
+        { rejection_reason: reason },
+        actor.userId,
+      );
+    } catch (err) {
+      // The rejection stands even if the re-upload email cannot go (e.g. the 24h
+      // cap); the counsellor can still record a corrected receipt.
+      this.logger.warn(
+        `Re-upload email not sent for application ${application.application_id}: ${(err as Error).message}`,
+      );
+    }
+
     return updated;
   }
 

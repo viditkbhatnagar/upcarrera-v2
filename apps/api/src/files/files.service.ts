@@ -182,7 +182,7 @@ export class FilesService {
     let effectiveStudentId: number | null = dto.student_id;
     if (dto.application_id != null) {
       // The caller must be able to view THAT application (403 out of scope)...
-      await this.access.assertCanView(user, dto.application_id);
+      await this.access.assertCanViewDocuments(user, dto.application_id);
       // ...AND the supplied student_id must be consistent with it. A converted
       // application owns exactly one student, so an owner of application X can no
       // longer stamp another owner's student onto {application_id: X, student_id:
@@ -207,7 +207,7 @@ export class FilesService {
       if (applicationId == null) {
         throw new ForbiddenException('Access denied');
       }
-      await this.access.assertCanView(user, applicationId);
+      await this.access.assertCanViewDocuments(user, applicationId);
     }
 
     const path = await this.storage.save(
@@ -308,7 +308,7 @@ export class FilesService {
     }
 
     // Record-access: 403 unless the caller may view the owning application.
-    await this.access.assertCanView(user, document.application_id);
+    await this.access.assertCanViewDocuments(user, document.application_id);
 
     if (!document.file_path) {
       throw new NotFoundException('Document has no stored file');

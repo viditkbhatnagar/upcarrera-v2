@@ -207,7 +207,7 @@ export class ApplicationDocumentsService {
 
   /** Staff (record-access already enforced by the guard) streams a doc of :id. */
   async streamForStaff(applicationId: number, docId: number, user: AccessUser): Promise<StreamedFile> {
-    await this.access.assertCanView(user, applicationId);
+    await this.access.assertCanViewDocuments(user, applicationId);
     const doc = await this.prisma.application_document.findFirst({
       where: { id: docId, application_id: applicationId, deleted_at: null },
       select: { file_path: true, mime_type: true, original_name: true },

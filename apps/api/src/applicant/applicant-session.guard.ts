@@ -6,6 +6,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { effectiveStage } from '../workflow/stages';
+import { RECEIPT_LINK_PURPOSE } from './link-purpose';
 import { ApplicantRequest } from './applicant-context';
 import { ApplicantSessionService } from './applicant-session.service';
 
@@ -52,6 +53,7 @@ export class ApplicantSessionGuard implements CanActivate {
         consumed_at: true,
         email_status: true,
         expires_at: true,
+        purpose: true,
       },
     });
 
@@ -59,6 +61,7 @@ export class ApplicantSessionGuard implements CanActivate {
     const linkLive =
       link != null &&
       link.application_id === claims.aid &&
+      link.purpose !== RECEIPT_LINK_PURPOSE &&
       link.revoked_at == null &&
       link.consumed_at == null &&
       link.email_status === 'sent' &&
