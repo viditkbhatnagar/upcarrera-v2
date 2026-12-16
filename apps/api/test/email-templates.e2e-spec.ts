@@ -67,6 +67,7 @@ const ALL_VARS: Record<string, string> = {
   plan_html: '<table><tr><td>Registration fee</td><td>Rs 5,000</td></tr></table>',
   upi_html: '<p>UPI ID: upcarrera@okicici</p>',
   receipt_link: 'https://admin.upcarrera.com/pay#t=abc',
+  resend_notice_html: '<tr><td>This is a new link.</td></tr>',
 };
 
 const EXPECTED_TEMPLATES: EmailTemplateKey[] = [
