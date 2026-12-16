@@ -1660,6 +1660,16 @@ export class StudentsService {
     }
     passed.delete('rejected');
 
+    // Spec stage 7: a Rejected application is shown WITH its rejection reason.
+    const rejectLog =
+      decorated.stage === 'rejected'
+        ? await this.prisma.application_stage_log.findFirst({
+            where: { application_id: applicationId, to_stage: 'rejected' },
+            orderBy: { id: 'desc' },
+            select: { reason: true, created_at: true },
+          })
+        : null;
+
     return {
       ...decorated,
       effective_stage: decorated.stage,
@@ -1677,6 +1687,7 @@ export class StudentsService {
       },
       allowed_actions: actions,
       passed_stages: [...passed],
+      rejection: rejectLog ? { reason: rejectLog.reason, at: rejectLog.created_at } : null,
     };
   }
 
