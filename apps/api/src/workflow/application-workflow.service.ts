@@ -285,6 +285,7 @@ export class ApplicationWorkflowService {
         old_value: r.old_value,
         new_value: r.new_value,
         actor_id: r.actor_id,
+        actor_type: r.actor_type,
         reason: r.reason,
         change_id: r.change_id,
       })),

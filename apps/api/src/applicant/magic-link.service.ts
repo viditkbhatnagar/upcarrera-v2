@@ -36,6 +36,19 @@ export interface IssueLinkResult {
   email_status: string;
 }
 
+/** Fixed markup (no user data) for the resend notice row of the form email. */
+const RESEND_NOTICE_HTML = `<tr>
+            <td class="px" style="padding:0 40px 8px 40px;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#FBF6E6; border-radius:6px;">
+                <tr>
+                  <td style="padding:12px 16px; font-family:Arial,Helvetica,sans-serif; font-size:14px; line-height:22px; color:#2A2233;">
+                    This is a new link. Any earlier link we sent you no longer works. Anything you already saved is still there.
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>`;
+
 type RevokeReason = 'resend' | 'reopen' | 'email_failed' | 'manual' | 'application_closed';
 
 /**
@@ -263,7 +276,12 @@ export class MagicLinkService {
     // never reaches the shared Sent Items.
     const magicUrl = this.config.buildMagicLinkUrl(raw);
     try {
-      await this.sendLinkEmail(application, args.emailKey, magicUrl, expiresAt, args.extraVars);
+      await this.sendLinkEmail(application, args.emailKey, magicUrl, expiresAt, {
+        // The "this is a new link" notice only makes sense once an earlier form
+        // link existed (resend / reopen), never on the first send.
+        resend_notice_html: args.purpose === 'initial' ? '' : RESEND_NOTICE_HTML,
+        ...args.extraVars,
+      });
     } catch (err) {
       await this.prisma.application_magic_link.update({
         where: { id: linkId },

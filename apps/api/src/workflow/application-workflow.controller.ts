@@ -204,7 +204,7 @@ export class ApplicationWorkflowController {
 
   @Post(':id/sa-review')
   @RequirePermission('crm:applications.approve')
-  @ResponseMessage('Student Affairs review recorded')
+  @ResponseMessage('Verification decision recorded')
   saReviewDecide(
     @Param('id', ParseIntPipe) id: number,
     @Body() dto: SaReviewDto,

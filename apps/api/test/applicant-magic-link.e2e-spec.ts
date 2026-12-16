@@ -317,6 +317,8 @@ describe('Applicant magic link + public form (e2e)', () => {
   it('a session is REJECTED after a resend replaces the link; the new link works', async () => {
     const appId = await createApplication('Resend');
     await issueLink(appId);
+    // The "this is a new link" notice is for resends only, never the first send.
+    expect(lastEmail?.html ?? '').not.toContain('This is a new link');
     const oldToken = tokenFromLastEmail();
     const sessionOld = (await exchange(oldToken)).body.data.session as string;
     expect((await publicGet(sessionOld)).status).toBe(200);
@@ -325,6 +327,7 @@ describe('Applicant magic link + public form (e2e)', () => {
     expect(resend.status).toBe(201);
     const newToken = tokenFromLastEmail();
     expect(newToken).not.toBe(oldToken);
+    expect(lastEmail?.html ?? '').toContain('This is a new link');
 
     // Old session dies immediately (its link was revoked with reason 'resend').
     expect((await publicGet(sessionOld)).status).toBe(401);
