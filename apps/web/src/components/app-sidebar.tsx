@@ -201,6 +201,11 @@ function buildNav(roleKey: string | null | undefined): NavItem[] {
             label: "Content Management",
             icon: Library,
           },
+          {
+            to: "/administration/clients",
+            label: "Clients",
+            icon: Building2,
+          },
         ],
       };
     }
