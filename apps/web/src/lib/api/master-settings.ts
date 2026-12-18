@@ -158,6 +158,18 @@ export function listDocumentTypes() {
   return apiGet<Paged<DocumentTypeOption>>("/document-types", { limit: 500 });
 }
 
+export function createDocumentType(title: string) {
+  return apiPost<DocumentTypeOption>("/document-types", { title });
+}
+
+export function updateDocumentType(id: number, title: string) {
+  return apiPatch<DocumentTypeOption>(`/document-types/${id}`, { title });
+}
+
+export function deleteDocumentType(id: number) {
+  return apiDelete<unknown>(`/document-types/${id}`);
+}
+
 /* ---------------- query keys ---------------- */
 
 export const masterSettingsKeys = {
