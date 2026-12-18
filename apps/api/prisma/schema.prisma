@@ -32,6 +32,10 @@ model applications {
   session_id            Int?
   adm_pipeline          String?   @db.VarChar(100)
   pipeline_user         Int?
+  /// B2B client attributed to this lead (migration 011): a users.id with role_id 8.
+  /// NEVER put a client id in pipeline_user — that column is the owning counsellor
+  /// and record access scopes on it. NULL unless adm_pipeline = 'client'.
+  client_id             Int?
   source                String?   @db.VarChar(255)
   admission_status      Boolean?  @default(false)
   custom_application_id String?   @db.VarChar(100)
@@ -82,6 +86,7 @@ model applications {
   @@index([external_referee_id], map: "idx_applications_external_referee")
   @@index([phone_normalized], map: "idx_applications_phone_norm")
   @@index([intake_id], map: "idx_applications_intake")
+  @@index([client_id], map: "idx_applications_client")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.

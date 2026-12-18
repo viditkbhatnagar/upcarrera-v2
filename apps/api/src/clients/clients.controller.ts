@@ -38,6 +38,19 @@ const PERM_CLIENTS = 'crm:catalog.manage';
 export class ClientsController {
   constructor(private readonly clients: ClientsService) {}
 
+  /**
+   * Name-only picker list for the Add Lead / Edit Application "Client" field.
+   * Counsellors need it, so it is gated on crm:catalog.view (method-level
+   * metadata overrides the class's admin-only slug) and exposes no contact data.
+   * Declared before GET :id so "options" is not parsed as an id.
+   */
+  @Get('options')
+  @RequirePermission('crm:catalog.view')
+  @ResponseMessage('Client options')
+  options() {
+    return this.clients.options();
+  }
+
   @Get()
   @ResponseMessage('Clients')
   findAll(@Query() query: ListClientsDto) {

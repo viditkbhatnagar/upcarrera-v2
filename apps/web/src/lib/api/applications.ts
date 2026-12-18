@@ -144,6 +144,11 @@ export interface ApplicationDetail {
   // Programme + owner (resolved titles; raw ids never rendered).
   consultant_id: number | null;
   consultant_name: string | null;
+  /** Admission Pipeline: consultant | client | direct (null on legacy rows). */
+  adm_pipeline: string | null;
+  /** B2B client attributed to the lead (never the owner), with its display name. */
+  client_id: number | null;
+  client_name: string | null;
   course_id: number | null;
   course_title: string | null;
   university_id: number | null;

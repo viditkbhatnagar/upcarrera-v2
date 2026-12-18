@@ -63,3 +63,11 @@ export const createClient = (body: CreateClientInput) =>
 
 export const updateClient = (id: number, body: UpdateClientInput) =>
   apiPatch<ClientRow>(`/clients/${id}`, body);
+
+/** Name-only entry for pickers (GET /clients/options; any role that can view catalogs). */
+export interface ClientOption {
+  id: number;
+  name: string | null;
+}
+
+export const listClientOptions = () => apiGet<ClientOption[]>("/clients/options");

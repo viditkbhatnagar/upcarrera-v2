@@ -3,12 +3,14 @@ import {
   IsBoolean,
   IsDateString,
   IsEmail,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
   MaxLength,
 } from 'class-validator';
 import { IsIndianMobile } from '../indian-mobile';
+import { ADMISSION_PIPELINES } from '../application-references';
 
 /**
  * Body for PATCH /applications/:id — generic bio/contact update.
@@ -92,4 +94,17 @@ export class UpdateApplicationDto {
   @IsOptional()
   @IsBoolean()
   status?: boolean;
+
+  /** Admission Pipeline: consultant | client | direct. */
+  @IsOptional()
+  @IsIn(ADMISSION_PIPELINES, {
+    message: 'adm_pipeline must be one of: consultant, client, direct',
+  })
+  adm_pipeline?: string;
+
+  /** The B2B client (users.id, role 8); null clears. Only with adm_pipeline = client. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  client_id?: number | null;
 }

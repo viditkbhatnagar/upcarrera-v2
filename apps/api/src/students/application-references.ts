@@ -237,3 +237,77 @@ export function changesProgramme(
     (k) => dto[k] !== undefined && dto[k] !== existing[k],
   );
 }
+
+/** The Admission Pipeline values an application can carry. */
+export const ADMISSION_PIPELINES = ['consultant', 'client', 'direct'] as const;
+
+/** users.role_id of a B2B client. */
+export const B2B_CLIENT_ROLE_ID = 8;
+
+/** The attribution fields a create / edit body can send. */
+export interface ClientAttributionInput {
+  adm_pipeline?: string | null;
+  client_id?: number | null;
+}
+
+/** What an application row currently holds (null on create). */
+export interface ClientAttributionState {
+  adm_pipeline: string | null;
+  client_id: number | null;
+}
+
+/**
+ * Validate the Admission Pipeline + B2B client a body sets and return the columns
+ * to write (empty when the body does not touch either).
+ *
+ *  - client_id must be a live client (users.role_id = 8, not soft-deleted);
+ *  - it is only allowed while the pipeline is 'client';
+ *  - choosing another pipeline clears it;
+ *  - the pipeline 'client' needs a client once the body touches either field.
+ *
+ * pipeline_user (the owning counsellor) is never read or written here: a client id
+ * must never reach it, because record access scopes leads on it.
+ */
+export async function resolveClientAttribution(
+  prisma: PrismaService,
+  dto: ClientAttributionInput,
+  existing: ClientAttributionState | null,
+): Promise<{ adm_pipeline?: string; client_id?: number | null }> {
+  if (dto.adm_pipeline === undefined && dto.client_id === undefined) return {};
+
+  const pipeline =
+    dto.adm_pipeline !== undefined
+      ? (dto.adm_pipeline ?? 'consultant')
+      : (existing?.adm_pipeline ?? 'consultant');
+  const out: { adm_pipeline?: string; client_id?: number | null } = {};
+  if (dto.adm_pipeline !== undefined) out.adm_pipeline = pipeline;
+
+  if (pipeline !== 'client') {
+    if (dto.client_id != null) {
+      throw new BadRequestException(
+        'A client can only be attached when the Admission Pipeline is Client',
+      );
+    }
+    // Switching away from client (or sending null) clears the attribution.
+    out.client_id = null;
+    return out;
+  }
+
+  const clientId = dto.client_id !== undefined ? dto.client_id : (existing?.client_id ?? null);
+  if (clientId == null) {
+    throw new BadRequestException('Choose the client for a Client pipeline lead');
+  }
+  if (dto.client_id != null) {
+    const client = await prisma.users.findFirst({
+      where: { id: dto.client_id, role_id: B2B_CLIENT_ROLE_ID, deleted_at: null },
+      select: { id: true },
+    });
+    if (!client) {
+      throw new BadRequestException(
+        `Client ${dto.client_id} does not exist or is not a B2B client`,
+      );
+    }
+  }
+  out.client_id = clientId;
+  return out;
+}

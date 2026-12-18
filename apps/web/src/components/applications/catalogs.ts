@@ -10,6 +10,7 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "@/lib/api";
 import { getUser } from "@/lib/session";
+import { listClientOptions } from "@/lib/api/clients";
 
 /** One selectable catalog entry. `value` is the id as a string (Select values are strings). */
 export interface CatalogOption {
@@ -209,6 +210,25 @@ export function useCounsellorOptions() {
     return { all, assignable, currentUserId };
   }, [query.data]);
   return { ...query, ...counsellors };
+}
+
+/* ---------------- B2B clients ---------------- */
+
+/** Active B2B clients for the lead's Client picker (GET /clients/options). */
+export function useClientOptions() {
+  const query = useQuery({
+    queryKey: ["catalog", "client-options"],
+    queryFn: listClientOptions,
+    staleTime: CATALOG_STALE_MS,
+  });
+  const options = useMemo(
+    () =>
+      toOptions(query.data, (c) => c.id, (c) => c.name).sort((a, b) =>
+        a.label.localeCompare(b.label),
+      ),
+    [query.data],
+  );
+  return { ...query, options };
 }
 
 /* ---------------- Teams ---------------- */
