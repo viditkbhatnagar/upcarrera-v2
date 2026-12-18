@@ -356,8 +356,38 @@ export class RecordAccessService {
         await this.assertCanViewDocuments(user, applicationId); // 403 out of scope
         return;
       }
+      throw new ForbiddenException('Access denied');
+    }
+    // A legacy student with NO application (≈97% of students, migrated from the old
+    // CRM): scope through the student's own owner instead of failing closed for
+    // everyone — that 403'd every add/replace/download, even for admins.
+    if (doc.student_id != null) {
+      await this.assertCanAccessStudentDocuments(user, doc.student_id);
+      return;
     }
     throw new ForbiddenException('Access denied');
+  }
+
+  /**
+   * Document access for a student that has NO linked application (legacy students).
+   * Same owner rule as assertCanViewStudent (admins all; owners via pipeline_user,
+   * else created_by), plus the stage-scoped roles (Finance/Operations): these are
+   * enrolled students, so they get what DOC_STAGES allows at 'converted'.
+   * `studentUserId` is students.student_id (the users id student_document keys on).
+   */
+  async assertCanAccessStudentDocuments(user: AccessUser, studentUserId: number): Promise<void> {
+    const student = await this.prisma.students.findFirst({
+      where: { student_id: studentUserId, deleted_at: null },
+      select: { pipeline_user: true, created_by: true },
+    });
+    if (!student) throw new ForbiddenException('Access denied');
+    const scope = await this.scopeFor(user);
+    if (scope.scope === 'stages') {
+      const allowed = DOC_STAGES[scope.roleKey ?? ''];
+      if (!allowed || allowed.includes('converted')) return;
+      throw new ForbiddenException('Access denied');
+    }
+    await this.assertCanViewStudent(user, student);
   }
 
   /**
