@@ -1034,7 +1034,8 @@ export class StudentsService {
     if (linked) {
       await this.access.assertCanView(user, linked.application_id);
     } else {
-      await this.access.assertCanViewStudent(user, student);
+      // Same rule as adding/replacing/downloading this student's documents.
+      await this.access.assertCanAccessStudentDocuments(user, student.student_id);
     }
     return this.profile.documents(student, linked);
   }
