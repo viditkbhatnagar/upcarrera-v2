@@ -6,6 +6,7 @@ import {
   IsOptional,
   IsString,
   MaxLength,
+  MinLength,
 } from 'class-validator';
 
 /**
@@ -34,6 +35,7 @@ export class CreateClientDto {
 
   @IsString()
   @IsNotEmpty()
+  @MinLength(8)
   password!: string;
 
   // users.code is an Int? in the new schema (legacy stored the dial-code here).

@@ -33,4 +33,10 @@ export class ListClientsDto {
   @Type(() => Number)
   @IsInt()
   country_id?: number;
+
+  // Free-text search across name, username, email, phone and business name.
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  q?: string;
 }
