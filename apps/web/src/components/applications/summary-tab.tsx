@@ -23,6 +23,10 @@ import { Button } from "@/components/ui/button";
 import { STAGE_META } from "./stage-model";
 import { SectionCard, InfoRow, dash, formatDate, formatDateTime } from "./detail-ui";
 import { EditApplicationDialog } from "./edit-application-dialog";
+import { PIPELINE_OPTIONS } from "./lead-form";
+
+const pipelineLabel = (v: string | null) =>
+  PIPELINE_OPTIONS.find((o) => o.value === v)?.label ?? "Consultant";
 
 interface SummaryTabProps {
   app: ApplicationDetail;
@@ -144,6 +148,10 @@ export function SummaryTab({ app, canCorrect, onSaved }: SummaryTabProps) {
 
         <SectionCard title="Owner" icon={<UserIcon className="h-4 w-4" />}>
           <InfoRow label="Counsellor">{dash(app.owner.consultant_name)}</InfoRow>
+          <InfoRow label="Admission pipeline">{pipelineLabel(app.adm_pipeline)}</InfoRow>
+          {app.adm_pipeline === "client" && (
+            <InfoRow label="Client">{dash(app.client_name)}</InfoRow>
+          )}
         </SectionCard>
 
         {app.hold && (

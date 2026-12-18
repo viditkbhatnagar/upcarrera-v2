@@ -24,6 +24,7 @@ import {
   useAdmissionCourseOptions,
   useAdmissionIntakeOptions,
   useAdmissionUniversityOptions,
+  useClientOptions,
   useCounsellorOptions,
   useLeadSourceOptions,
   useSpecialisationOptions,
@@ -46,6 +47,10 @@ export interface LeadForm {
   intake: string;
   source: string;
   counsellor: string;
+  /** Admission Pipeline: consultant | client | direct (applications.adm_pipeline). */
+  pipeline: string;
+  /** The B2B client's users.id; only meaningful when pipeline = client. NOT the owner. */
+  client: string;
   /** Student Reference: the referring student's USER id (applications.referred_by). */
   referred_by: string;
   /** External Reference: external_referee.id. Mutually exclusive with referred_by. */
@@ -64,6 +69,8 @@ export const EMPTY_FORM: LeadForm = {
   intake: "",
   source: "",
   counsellor: "",
+  pipeline: "consultant",
+  client: "",
   referred_by: "",
   external_referee_id: "",
 };
@@ -82,11 +89,19 @@ export interface RawApplication {
   referred_by: number | null;
   external_referee_id: number | null;
   pipeline_user: number | null;
+  adm_pipeline: string | null;
+  client_id: number | null;
   created_by: number | null;
   source: string | null;
   custom_application_id: string | null;
   created_at: string | null;
 }
+
+export const PIPELINE_OPTIONS: CatalogOption[] = [
+  { value: "consultant", label: "Consultant" },
+  { value: "client", label: "Client" },
+  { value: "direct", label: "Direct" },
+];
 
 const idText = (v: number | null | undefined) => (v != null ? String(v) : "");
 
@@ -107,6 +122,11 @@ export function seedFromRaw(r: RawApplication): LeadForm {
     // with that fallback would make an untouched form "change" pipeline_user,
     // so seed only the real column and let the diff decide.
     counsellor: idText(r.pipeline_user),
+    // Legacy rows with no pipeline read as Consultant, which is what they are.
+    pipeline: PIPELINE_OPTIONS.some((o) => o.value === r.adm_pipeline)
+      ? (r.adm_pipeline as string)
+      : "consultant",
+    client: idText(r.client_id),
     referred_by: idText(r.referred_by),
     external_referee_id: idText(r.external_referee_id),
   };
@@ -121,6 +141,9 @@ const ACADEMIC_FIELDS: ReadonlyArray<[FieldKey, string, (v: string) => number | 
   // and dual-writes session_id.
   ["intake", "intake_id", Number],
   ["counsellor", "pipeline_user", Number],
+  ["pipeline", "adm_pipeline", (v) => v],
+  // Never the owner: the server stores this in applications.client_id only.
+  ["client", "client_id", Number],
   ["source", "source", (v) => v],
   ["referred_by", "referred_by", Number],
   ["external_referee_id", "external_referee_id", Number],
@@ -166,7 +189,8 @@ export function useLeadCatalogs(form: LeadForm) {
   const intakes = useAdmissionIntakeOptions(form.university || null, form.course || null);
   const counsellors = useCounsellorOptions();
   const sources = useLeadSourceOptions();
-  return { universities, courses, specialisations, intakes, counsellors, sources };
+  const clients = useClientOptions();
+  return { universities, courses, specialisations, intakes, counsellors, sources, clients };
 }
 
 export type Catalogs = ReturnType<typeof useLeadCatalogs>;
@@ -257,7 +281,8 @@ function withSeeded(options: CatalogOption[], value: string | undefined, label: 
 }
 
 export function LeadFields({ form, errors, update, catalogs, seed }: FieldsProps) {
-  const { universities, courses, specialisations, intakes, counsellors, sources } = catalogs;
+  const { universities, courses, specialisations, intakes, counsellors, sources, clients } =
+    catalogs;
   // A14: a single-owner counsellor can't reassign — hide "Assigned Counsellor"
   // (it stays defaulted to self; the server also forces pipeline_user = self).
   // Only hidden once we positively know the caller is a single-owner counsellor,
@@ -429,6 +454,38 @@ export function LeadFields({ form, errors, update, catalogs, seed }: FieldsProps
           />
         )}
       </div>
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <CatalogSelect
+          id="lead-pipeline"
+          label="Admission Pipeline"
+          value={form.pipeline}
+          onChange={(v) => update("pipeline", v)}
+          options={PIPELINE_OPTIONS}
+          placeholder="Select pipeline"
+          emptyText="No pipelines"
+        />
+        {form.pipeline === "client" && (
+          <CatalogSelect
+            id="lead-client"
+            label="Client"
+            required
+            value={form.client}
+            onChange={(v) => update("client", v)}
+            options={withSeeded(
+              clients.options,
+              seed?.client,
+              labelOf(clients.options, seed?.client) ?? `Client #${seed?.client}`,
+            )}
+            loading={clients.isLoading}
+            failed={clients.isError}
+            placeholder="Select client"
+            emptyText="No clients set up"
+            error={errors.client}
+            hint="The counsellor above still owns this lead."
+          />
+        )}
+      </div>
     </div>
   );
 }
@@ -454,6 +511,10 @@ export function validateLead(
   if (touched("phone")) {
     if (!form.phone.trim()) e.phone = "Mobile number is required";
     else if (!normalizeIndianMobile(form.phone)) e.phone = INDIAN_MOBILE_ERROR;
+  }
+  // A Client pipeline lead needs its client (on edit: once the pipeline or client was touched).
+  if (form.pipeline === "client" && !form.client && (touched("pipeline") || touched("client"))) {
+    e.client = "Choose the client";
   }
   // A reference is required once the source needs one. On edit, only when the
   // source or the reference was touched (a legacy row may carry none).
@@ -495,6 +556,10 @@ export function useLeadForm(initial: LeadForm) {
       // Specialisation and intake both hang off the course.
       if (field === "course" && value !== prev.course) {
         return { ...next, specialisation: "", intake: "" };
+      }
+      // A client only belongs to the Client pipeline.
+      if (field === "pipeline" && value !== "client") {
+        return { ...next, client: "" };
       }
       // The two reference kinds are mutually exclusive: a new source clears both.
       if (field === "source" && value !== prev.source) {

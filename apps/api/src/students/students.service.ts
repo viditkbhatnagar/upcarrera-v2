@@ -39,6 +39,7 @@ import { UpdateAcademicStudentDto } from './dto/update-academic-student.dto';
 import { CreateEnrolmentDto } from './dto/create-enrolment.dto';
 import {
   assertApplicationReferences,
+  resolveClientAttribution,
   changesProgramme,
   resolveApplicationIntake,
   type ResolvedApplicationIntake,
@@ -1080,6 +1081,8 @@ export class StudentsService {
     T extends {
       application_id: number;
       pipeline_user: number | null;
+      /** B2B client (migration 011) — a different person from the consultant. */
+      client_id?: number | null;
       created_by: number | null;
       course_id: number | null;
       specialisation_id: number | null;
@@ -1111,7 +1114,7 @@ export class StudentsService {
     const userIds = [
       ...new Set(
         rows
-          .map((r) => consultantIdFor(r))
+          .flatMap((r) => [consultantIdFor(r), r.client_id ?? null])
           .filter((u): u is number => u != null),
       ),
     ];
@@ -1233,6 +1236,10 @@ export class StudentsService {
           consultantId != null
             ? (userNameById.get(consultantId) ?? null)
             : null,
+        // B2B client attribution: id + display name (null unless adm_pipeline = client).
+        client_id: row.client_id ?? null,
+        client_name:
+          row.client_id != null ? (userNameById.get(row.client_id) ?? null) : null,
         // Resolved course + university titles (UI no longer shows raw #ids).
         course_title: course?.title ?? null,
         specialisation_title:
@@ -2791,10 +2798,15 @@ export class StudentsService {
     // The creator's fresh role, for the 'created' stage-log actor (CRITIQUE #3).
     const creatorScope = await this.access.scopeFor({ userId: actorUserId });
 
+    // B2B client attribution (migration 011): validated here, stored in client_id
+    // only — never in pipeline_user, which stays the owning counsellor.
+    const attribution = await resolveClientAttribution(this.prisma, dto, null);
+
     return this.prisma.$transaction(async (tx) => {
       const created = await tx.applications.create({
         data: {
           ...rest,
+          ...attribution,
           // A14: a counsellor cannot assign a lead to anyone else — their new
           // leads are always owned by themselves, whatever pipeline_user the body
           // carried. (The Add Lead form also hides the field for counsellors; this
@@ -2978,11 +2990,14 @@ export class StudentsService {
       }
     }
 
+    // B2B client attribution (migration 011); never touches pipeline_user.
+    const attribution = await resolveClientAttribution(this.prisma, dto, before);
+
     const { dob, enrollment_date, ...rest } = dto;
     const changes = this.audit.diff(
       before as unknown as Record<string, unknown>,
-      dto as unknown as Record<string, unknown>,
-      Object.keys(dto),
+      { ...dto, ...attribution } as unknown as Record<string, unknown>,
+      Object.keys({ ...dto, ...attribution }),
       ['dob', 'enrollment_date'],
     );
 
@@ -3014,6 +3029,7 @@ export class StudentsService {
         where: { application_id: applicationId },
         data: {
           ...rest,
+          ...attribution,
           ...(dob !== undefined ? { dob: new Date(dob) } : {}),
           ...(enrollment_date !== undefined
             ? { enrollment_date: new Date(enrollment_date) }
@@ -3151,16 +3167,19 @@ export class StudentsService {
     await assertApplicationReferences(this.prisma, dto, existing, {
       skipUniversityCourseConsistency: resolvedIntake !== null,
     });
+    // B2B client attribution (migration 011); never touches pipeline_user.
+    const attribution = await resolveClientAttribution(this.prisma, dto, existing);
     const changes = this.audit.diff(
       existing as unknown as Record<string, unknown>,
-      dto as unknown as Record<string, unknown>,
-      Object.keys(dto),
+      { ...dto, ...attribution } as unknown as Record<string, unknown>,
+      Object.keys({ ...dto, ...attribution }),
     );
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.applications.update({
         where: { application_id: applicationId },
         data: {
           ...dto,
+          ...attribution,
           // Dual-write the legacy session when the chosen intake is linked to one
           // (overrides any session_id in the body so the two never diverge). When
           // the chosen intake's session_id is NULL, applications.session_id is left

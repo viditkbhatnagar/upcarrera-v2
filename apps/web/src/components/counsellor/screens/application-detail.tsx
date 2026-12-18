@@ -379,6 +379,9 @@ export function CounsellorApplicationDetail({ appId }: { appId: string }) {
             <Field label="Intake" value={dash(app.intake_name ?? app.session_title)} />
             <Field label="Source" value={dash(app.source)} />
             <Field label="Counsellor" value={dash(app.owner.consultant_name)} />
+            {app.adm_pipeline === "client" && (
+              <Field label="Client" value={dash(app.client_name)} />
+            )}
             <Field label="Created" value={formatDate(app.created_at)} />
             <Field label="Days in stage" value={terminal ? "—" : String(app.days_in_stage)} />
           </Section>

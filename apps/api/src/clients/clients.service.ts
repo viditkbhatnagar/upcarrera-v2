@@ -75,6 +75,17 @@ export class ClientsService {
    * (users.partnership_status) and country_id (users.country_id).
    * Port of Clients::index.
    */
+  /** Active (status 1), live clients as id + display name only. */
+  async options() {
+    const users = await this.prisma.users.findMany({
+      where: { deleted_at: null, role_id: CLIENT_ROLE_ID, status: 1 },
+      select: { id: true, name: true },
+      orderBy: { name: 'asc' },
+      take: 1000,
+    });
+    return users.map((u) => ({ id: u.id, name: u.name }));
+  }
+
   async findAll(query: ListClientsDto) {
     const pg = this.normalizePagination(query.page, query.limit);
 

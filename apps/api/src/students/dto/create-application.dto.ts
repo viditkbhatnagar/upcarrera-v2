@@ -3,12 +3,14 @@ import {
   IsBoolean,
   IsDateString,
   IsEmail,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
   MaxLength,
 } from 'class-validator';
 import { IsIndianMobile } from '../indian-mobile';
+import { ADMISSION_PIPELINES } from '../application-references';
 
 /**
  * Body for POST /applications. Ports App/Application::add (the bio/contact step).
@@ -135,6 +137,19 @@ export class CreateApplicationDto {
   @Type(() => Number)
   @IsInt()
   intake_id?: number;
+
+  /** Admission Pipeline: consultant | client | direct. Defaults to consultant. */
+  @IsOptional()
+  @IsIn(ADMISSION_PIPELINES, {
+    message: 'adm_pipeline must be one of: consultant, client, direct',
+  })
+  adm_pipeline?: string;
+
+  /** The B2B client (users.id, role 8). Only with adm_pipeline = client. NOT the owner. */
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  client_id?: number;
 
   /** The assigned counsellor (users.id). */
   @IsOptional()
