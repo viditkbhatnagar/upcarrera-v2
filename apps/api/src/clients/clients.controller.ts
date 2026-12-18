@@ -14,6 +14,14 @@ import { UpdateClientDto } from './dto/update-client.dto';
 import { ListClientsDto } from './dto/list-clients.dto';
 import { ResponseMessage } from '../common/decorators/response-message.decorator';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
+import { RequirePermission } from '../common/decorators/require-permission.decorator';
+
+/**
+ * B2B client records (names, emails, phones, commission terms) are admin-only.
+ * `crm:catalog.manage` is held by the admin role (Super Admin bypasses); it is
+ * deliberately NOT `crm:catalog.view`, which every counsellor/accounts role holds.
+ */
+const PERM_CLIENTS = 'crm:catalog.manage';
 
 /**
  * Staff-facing client management. Protected by the global JwtAuthGuard.
@@ -26,6 +34,7 @@ import { CurrentUser } from '../common/decorators/current-user.decorator';
  * ValidationPipe.
  */
 @Controller('clients')
+@RequirePermission(PERM_CLIENTS)
 export class ClientsController {
   constructor(private readonly clients: ClientsService) {}
 

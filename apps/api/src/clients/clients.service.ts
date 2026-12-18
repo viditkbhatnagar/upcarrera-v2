@@ -78,9 +78,34 @@ export class ClientsService {
   async findAll(query: ListClientsDto) {
     const pg = this.normalizePagination(query.page, query.limit);
 
+    const q = query.q?.trim();
+    const profileMatches = q
+      ? await this.prisma.clients.findMany({
+          where: { business_name: { contains: q }, deleted_at: null },
+          select: { user_id: true },
+          take: 500,
+        })
+      : [];
     const where = {
       deleted_at: null,
       role_id: CLIENT_ROLE_ID,
+      ...(q
+        ? {
+            OR: [
+              { name: { contains: q } },
+              { username: { contains: q } },
+              { email: { contains: q } },
+              { phone: { contains: q } },
+              {
+                id: {
+                  in: profileMatches
+                    .map((p) => p.user_id)
+                    .filter((id): id is number => id != null),
+                },
+              },
+            ],
+          }
+        : {}),
       ...(query.partnership_status
         ? { partnership_status: query.partnership_status }
         : {}),

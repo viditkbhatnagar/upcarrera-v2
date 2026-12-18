@@ -6,6 +6,7 @@ import {
   GraduationCap,
   ClipboardList,
   ListChecks,
+  Tags,
   Building2,
   Wallet,
   TrendingUp,
@@ -186,6 +187,11 @@ function buildNav(roleKey: string | null | undefined): NavItem[] {
             icon: ListChecks,
           },
           {
+            to: "/administration/document-types",
+            label: "Document Types",
+            icon: Tags,
+          },
+          {
             to: "/administration/eligibility-rules",
             label: "Eligibility Rules",
             icon: ScrollText,
@@ -194,6 +200,11 @@ function buildNav(roleKey: string | null | undefined): NavItem[] {
             to: "/administration/content",
             label: "Content Management",
             icon: Library,
+          },
+          {
+            to: "/administration/clients",
+            label: "Clients",
+            icon: Building2,
           },
         ],
       };
