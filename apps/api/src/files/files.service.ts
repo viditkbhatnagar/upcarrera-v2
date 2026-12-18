@@ -205,9 +205,12 @@ export class FilesService {
         student_id: dto.student_id,
       });
       if (applicationId == null) {
-        throw new ForbiddenException('Access denied');
+        // Legacy student with no application: scope through the student's owner
+        // (403 when out of scope or the student doesn't exist).
+        await this.access.assertCanAccessStudentDocuments(user, dto.student_id);
+      } else {
+        await this.access.assertCanViewDocuments(user, applicationId);
       }
-      await this.access.assertCanViewDocuments(user, applicationId);
     }
 
     const path = await this.storage.save(

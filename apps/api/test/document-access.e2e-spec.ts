@@ -893,4 +893,84 @@ describe('Document route record-access (e2e)', () => {
       expect(row?.file?.startsWith('candidate_documents/')).toBe(true);
     });
   });
+
+  // ---- Legacy students with NO application (≈97% of prod students) ------------
+  //
+  // Before: every add / replace / download for such a student failed closed (403),
+  // even for the owning counsellor and admins, because there was no application to
+  // scope to. Now it scopes through the student's own owner (pipeline_user).
+  describe('legacy student without an application (documents)', () => {
+    let legacyUserId: number;
+    let legacyDocId: number;
+
+    beforeAll(async () => {
+      const u = await prisma.users.create({
+        data: { name: `${TAG} legacy`, username: `${TAG}_legacy`, role_id: studentRoleId, status: 1, password: 'x', created_at: new Date() },
+      });
+      legacyUserId = u.id;
+      studentUserIds.push(u.id);
+      const st = await prisma.students.create({
+        data: { student_id: u.id, consultant_id: ids.counsellorA, pipeline_user: ids.counsellorA, address: '', application_id: null, created_at: new Date() },
+      });
+      studentPks.push(st.id);
+    });
+
+    it('the owning counsellor can add a document (201); B and a Student cannot (403)', async () => {
+      const upload = (token: string) =>
+        request(http)
+          .post('/api/files/student-document')
+          .set(authHeader(token))
+          .field('student_id', String(legacyUserId))
+          .field('document_type_id', String(docTypeId))
+          .attach('file', PDF, { filename: 'sslc.pdf', contentType: 'application/pdf' });
+      const mine = await upload(tokens.counsellorA);
+      expect(mine.status).toBe(201);
+      legacyDocId = mine.body.data.document.student_document_id as number;
+      docRowIds.push(legacyDocId);
+      expect((await upload(tokens.counsellorB)).status).toBe(403);
+      expect((await upload(tokens.student)).status).toBe(403);
+    });
+
+    it('owner and super admin can download it (200); B cannot (403)', async () => {
+      const dl = (token: string) =>
+        request(http).get(`/api/files/student-document/${legacyDocId}/download`).set(authHeader(token));
+      expect((await dl(tokens.counsellorA)).status).toBe(200);
+      expect((await dl(tokens.superadmin)).status).toBe(200);
+      expect((await dl(tokens.counsellorB)).status).toBe(403);
+    });
+
+    it('the owner can replace it via PATCH /candidates/documents/:id (200); B cannot (403)', async () => {
+      const replace = (token: string) =>
+        request(http)
+          .patch(`/api/candidates/documents/${legacyDocId}`)
+          .set(authHeader(token))
+          .attach('file', PDF, { filename: 'sslc-v2.pdf', contentType: 'application/pdf' });
+      expect((await replace(tokens.counsellorB)).status).toBe(403);
+      expect((await replace(tokens.counsellorA)).status).toBe(200);
+    });
+
+    it('Finance (accounts) can add a document to an enrolled legacy student (201)', async () => {
+      const accounts = await prisma.user_role.findFirst({ where: { role_key: 'accounts' }, select: { id: true } });
+      if (!accounts) return; // role not seeded in this environment
+      // Prod grants Accounts crm:finance.manage (migration 006); the CI seed does not, so
+      // grant it for this case only and remove it afterwards.
+      const existing = await prisma.permissions.findFirst({ where: { slug: 'crm:finance.manage' } });
+      const perm = existing ?? (await prisma.permissions.create({ data: { title: 'Finance manage', slug: 'crm:finance.manage', created_at: new Date() } }));
+      const grant = await prisma.role_permissions.create({ data: { role_id: accounts.id, permission_id: perm.id, created_on: new Date() } });
+      try {
+        await mkStaff('accountsLegacy', accounts.id);
+        const res = await request(http)
+          .post('/api/files/student-document')
+          .set(authHeader(tokens.accountsLegacy))
+          .field('student_id', String(legacyUserId))
+          .field('document_type_id', String(docTypeId))
+          .attach('file', PDF, { filename: 'fee-receipt.pdf', contentType: 'application/pdf' });
+        expect(res.status).toBe(201);
+        docRowIds.push(res.body.data.document.student_document_id as number);
+      } finally {
+        await prisma.role_permissions.delete({ where: { id: grant.id } });
+        if (!existing) await prisma.permissions.delete({ where: { id: perm.id } });
+      }
+    });
+  });
 });
