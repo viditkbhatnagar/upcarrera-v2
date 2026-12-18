@@ -59,6 +59,7 @@ import { Route as AdministrationUsersRouteImport } from './routes/administration
 import { Route as AdministrationSystemSettingsRouteImport } from './routes/administration.system-settings'
 import { Route as AdministrationRolesRouteImport } from './routes/administration.roles'
 import { Route as AdministrationEligibilityRulesRouteImport } from './routes/administration.eligibility-rules'
+import { Route as AdministrationDocumentTypesRouteImport } from './routes/administration.document-types'
 import { Route as AdministrationDocumentChecklistRouteImport } from './routes/administration.document-checklist'
 import { Route as AdministrationContentRouteImport } from './routes/administration.content'
 import { Route as AdministrationAuditLogsRouteImport } from './routes/administration.audit-logs'
@@ -331,6 +332,12 @@ const AdministrationEligibilityRulesRoute =
     path: '/eligibility-rules',
     getParentRoute: () => AdministrationRoute,
   } as any)
+const AdministrationDocumentTypesRoute =
+  AdministrationDocumentTypesRouteImport.update({
+    id: '/document-types',
+    path: '/document-types',
+    getParentRoute: () => AdministrationRoute,
+  } as any)
 const AdministrationDocumentChecklistRoute =
   AdministrationDocumentChecklistRouteImport.update({
     id: '/document-checklist',
@@ -432,6 +439,7 @@ export interface FileRoutesByFullPath {
   '/administration/audit-logs': typeof AdministrationAuditLogsRoute
   '/administration/content': typeof AdministrationContentRoute
   '/administration/document-checklist': typeof AdministrationDocumentChecklistRoute
+  '/administration/document-types': typeof AdministrationDocumentTypesRoute
   '/administration/eligibility-rules': typeof AdministrationEligibilityRulesRoute
   '/administration/roles': typeof AdministrationRolesRoute
   '/administration/system-settings': typeof AdministrationSystemSettingsRoute
@@ -492,6 +500,7 @@ export interface FileRoutesByTo {
   '/administration/audit-logs': typeof AdministrationAuditLogsRoute
   '/administration/content': typeof AdministrationContentRoute
   '/administration/document-checklist': typeof AdministrationDocumentChecklistRoute
+  '/administration/document-types': typeof AdministrationDocumentTypesRoute
   '/administration/eligibility-rules': typeof AdministrationEligibilityRulesRoute
   '/administration/roles': typeof AdministrationRolesRoute
   '/administration/system-settings': typeof AdministrationSystemSettingsRoute
@@ -557,6 +566,7 @@ export interface FileRoutesById {
   '/administration/audit-logs': typeof AdministrationAuditLogsRoute
   '/administration/content': typeof AdministrationContentRoute
   '/administration/document-checklist': typeof AdministrationDocumentChecklistRoute
+  '/administration/document-types': typeof AdministrationDocumentTypesRoute
   '/administration/eligibility-rules': typeof AdministrationEligibilityRulesRoute
   '/administration/roles': typeof AdministrationRolesRoute
   '/administration/system-settings': typeof AdministrationSystemSettingsRoute
@@ -625,6 +635,7 @@ export interface FileRouteTypes {
     | '/administration/audit-logs'
     | '/administration/content'
     | '/administration/document-checklist'
+    | '/administration/document-types'
     | '/administration/eligibility-rules'
     | '/administration/roles'
     | '/administration/system-settings'
@@ -685,6 +696,7 @@ export interface FileRouteTypes {
     | '/administration/audit-logs'
     | '/administration/content'
     | '/administration/document-checklist'
+    | '/administration/document-types'
     | '/administration/eligibility-rules'
     | '/administration/roles'
     | '/administration/system-settings'
@@ -749,6 +761,7 @@ export interface FileRouteTypes {
     | '/administration/audit-logs'
     | '/administration/content'
     | '/administration/document-checklist'
+    | '/administration/document-types'
     | '/administration/eligibility-rules'
     | '/administration/roles'
     | '/administration/system-settings'
@@ -1169,6 +1182,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdministrationEligibilityRulesRouteImport
       parentRoute: typeof AdministrationRoute
     }
+    '/administration/document-types': {
+      id: '/administration/document-types'
+      path: '/document-types'
+      fullPath: '/administration/document-types'
+      preLoaderRoute: typeof AdministrationDocumentTypesRouteImport
+      parentRoute: typeof AdministrationRoute
+    }
     '/administration/document-checklist': {
       id: '/administration/document-checklist'
       path: '/document-checklist'
@@ -1274,6 +1294,7 @@ interface AdministrationRouteChildren {
   AdministrationAuditLogsRoute: typeof AdministrationAuditLogsRoute
   AdministrationContentRoute: typeof AdministrationContentRoute
   AdministrationDocumentChecklistRoute: typeof AdministrationDocumentChecklistRoute
+  AdministrationDocumentTypesRoute: typeof AdministrationDocumentTypesRoute
   AdministrationEligibilityRulesRoute: typeof AdministrationEligibilityRulesRoute
   AdministrationRolesRoute: typeof AdministrationRolesRoute
   AdministrationSystemSettingsRoute: typeof AdministrationSystemSettingsRoute
@@ -1285,6 +1306,7 @@ const AdministrationRouteChildren: AdministrationRouteChildren = {
   AdministrationAuditLogsRoute: AdministrationAuditLogsRoute,
   AdministrationContentRoute: AdministrationContentRoute,
   AdministrationDocumentChecklistRoute: AdministrationDocumentChecklistRoute,
+  AdministrationDocumentTypesRoute: AdministrationDocumentTypesRoute,
   AdministrationEligibilityRulesRoute: AdministrationEligibilityRulesRoute,
   AdministrationRolesRoute: AdministrationRolesRoute,
   AdministrationSystemSettingsRoute: AdministrationSystemSettingsRoute,

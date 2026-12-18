@@ -1123,23 +1123,77 @@ export class AcademicsService {
     return documentType;
   }
 
+  /**
+   * Titles must be unique (case-insensitive, ignoring retired rows). Document
+   * types are matched by id in checklists/applications but by title in
+   * student_document.label, so two live types with the same title would be
+   * indistinguishable on a student profile.
+   */
+  private async assertTitleFree(title: string, exceptId?: number) {
+    const clash = await this.prisma.document_type.findFirst({
+      where: {
+        deleted_at: null,
+        title,
+        ...(exceptId ? { id: { not: exceptId } } : {}),
+      },
+      select: { id: true },
+    });
+    if (clash) {
+      throw new ConflictException(
+        `A document type called "${title}" already exists.`,
+      );
+    }
+  }
+
   async createDocumentType(dto: CreateDocumentTypeDto) {
+    const title = dto.title?.trim() ?? '';
+    if (!title) throw new BadRequestException('Enter a title for the document type.');
+    await this.assertTitleFree(title);
     const now = new Date();
     return this.prisma.document_type.create({
-      data: { ...dto, created_at: now, updated_at: now },
+      data: { title, created_at: now, updated_at: now },
     });
   }
 
   async updateDocumentType(id: number, dto: UpdateDocumentTypeDto) {
     await this.getDocumentType(id);
-    return this.prisma.document_type.update({
-      where: { id },
-      data: { ...dto, updated_at: new Date() },
-    });
+    const data: { title?: string; updated_at: Date } = { updated_at: new Date() };
+    if (dto.title !== undefined) {
+      const title = dto.title.trim();
+      if (!title) throw new BadRequestException('Enter a title for the document type.');
+      await this.assertTitleFree(title, id);
+      data.title = title;
+    }
+    return this.prisma.document_type.update({ where: { id }, data });
   }
 
   async deleteDocumentType(id: number) {
-    await this.getDocumentType(id);
+    const type = await this.getDocumentType(id);
+    // Refuse to retire a type that is still referenced: the checklist and
+    // applicant portal match on document_type_id, student profiles on the title.
+    const [requirements, applicationDocs, studentDocs] = await Promise.all([
+      this.prisma.document_requirement.count({
+        where: { document_type_id: id, deleted_at: null },
+      }),
+      this.prisma.application_document.count({
+        where: { document_type_id: id, deleted_at: null },
+      }),
+      type.title
+        ? this.prisma.student_document.count({
+            where: { label: type.title, deleted_at: null },
+          })
+        : Promise.resolve(0),
+    ]);
+    if (requirements > 0) {
+      throw new ConflictException(
+        `"${type.title}" is still on ${requirements} document checklist requirement(s). Remove it from the Document Checklist first.`,
+      );
+    }
+    if (applicationDocs + studentDocs > 0) {
+      throw new ConflictException(
+        `"${type.title}" is used by ${applicationDocs + studentDocs} uploaded document(s), so it cannot be deleted. Rename it instead if the label is wrong.`,
+      );
+    }
     return this.prisma.document_type.update({
       where: { id },
       data: { deleted_at: new Date() },

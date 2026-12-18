@@ -8,6 +8,6 @@ import { IsOptional, IsString, MaxLength } from 'class-validator';
 export class CreateDocumentTypeDto {
   @IsOptional()
   @IsString()
-  @MaxLength(160)
+  @MaxLength(50, { message: "Title must be 50 characters or fewer." })
   title?: string;
 }

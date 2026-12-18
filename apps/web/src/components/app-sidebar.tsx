@@ -6,6 +6,7 @@ import {
   GraduationCap,
   ClipboardList,
   ListChecks,
+  Tags,
   Building2,
   Wallet,
   TrendingUp,
@@ -184,6 +185,11 @@ function buildNav(roleKey: string | null | undefined): NavItem[] {
             label: "Document Checklist",
             // Distinct from Enrollment Management's ClipboardList (LOW 9).
             icon: ListChecks,
+          },
+          {
+            to: "/administration/document-types",
+            label: "Document Types",
+            icon: Tags,
           },
           {
             to: "/administration/eligibility-rules",
