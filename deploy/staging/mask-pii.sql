@@ -154,7 +154,7 @@ UPDATE students SET
   abc_id             = upc_mask_code('ABC', abc_id, @mask_salt),
   scholarshipDetails = upc_mask_text(scholarshipDetails),
   dob                = IF(dob IS NULL OR YEAR(dob) = 0, dob, MAKEDATE(YEAR(dob), 1));
-UPDATE student_document SET file = IF(file IS NULL OR file = '', file, CONCAT('masked/student-document-', id));
+UPDATE student_document SET file = IF(file IS NULL OR file = '', file, CONCAT('masked/student-document-', student_document_id));
 UPDATE qualification SET certificate = NULL, marksheet = NULL;
 UPDATE student_activity SET remarks = upc_mask_text(remarks);
 UPDATE student_special_fees SET reason = upc_mask_text(reason);
