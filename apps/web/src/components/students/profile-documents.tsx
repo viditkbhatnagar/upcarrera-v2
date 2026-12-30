@@ -27,7 +27,7 @@ import {
   Upload,
 } from "lucide-react";
 import { toast } from "sonner";
-import { apiFileBlobUrl, apiGet, apiUpload, ApiError } from "@/lib/api";
+import { apiFileBlobUrl, apiGet, apiPost, apiUpload, ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import {
   Dialog,
@@ -91,6 +91,16 @@ function uploadError(err: unknown): string {
     return "You don't have permission to change documents.";
   }
   return errorText(err, "The upload failed. Please try again.");
+}
+
+/** Longest title POST /document-types accepts (CreateDocumentTypeDto). */
+const DOCUMENT_TYPE_MAX = 50;
+
+function newTypeError(err: unknown): string {
+  if (err instanceof ApiError && err.status === 403) {
+    return "Only an Admin can add a document type. Ask one to add it under Administration → Document Types.";
+  }
+  return errorText(err, "Couldn't add that type. Please try again.");
 }
 
 async function downloadDocument(doc: ApiStudentDocument): Promise<void> {
@@ -400,6 +410,8 @@ function AddDocumentDialog({
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [addingType, setAddingType] = useState(false);
+  const [newType, setNewType] = useState("");
 
   // Reset the form each time the dialog opens.
   useEffect(() => {
@@ -408,12 +420,52 @@ function AddDocumentDialog({
       setFile(null);
       setBusy(false);
       setError(null);
+      setAddingType(false);
+      setNewType("");
     }
   }, [open]);
 
   const typeOptions = (types.data?.items ?? [])
     .filter((t) => (t.title ?? "").trim() !== "")
     .map((t) => ({ value: String(t.id), label: t.title as string }));
+
+  /**
+   * Create a label without leaving the dialog (Sharon, 29 Dec: "the option to add own label
+   * isn't visible"). The screen for this lives under Administration → Document Types, which
+   * meant abandoning a half-filled upload to go and make one. Permission is left to the
+   * server (POST /document-types needs crm:catalog.manage); a 403 comes back as a sentence.
+   */
+  const createType = async () => {
+    const title = newType.trim();
+    setError(null);
+    if (!title) {
+      setError("Type a name for the new document type.");
+      return;
+    }
+    if (typeOptions.some((o) => o.label.trim().toLowerCase() === title.toLowerCase())) {
+      setError("That document type already exists — pick it from the list.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const created = await apiPost<{ id?: number; data?: { id?: number } }>("/document-types", {
+        title,
+      });
+      const { items } = await types.refetch().then((r) => r.data ?? { items: [] });
+      const id =
+        created?.id ??
+        created?.data?.id ??
+        items.find((t) => (t.title ?? "").trim().toLowerCase() === title.toLowerCase())?.id;
+      if (id != null) setTypeId(String(id));
+      setAddingType(false);
+      setNewType("");
+      toast.success("Document type added", { description: title });
+    } catch (e) {
+      setError(newTypeError(e));
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const submit = async () => {
     setError(null);
@@ -472,6 +524,55 @@ function AddDocumentDialog({
                 ))}
               </SelectContent>
             </Select>
+
+            {addingType ? (
+              <div className="mt-2 flex items-center gap-2">
+                <input
+                  autoFocus
+                  value={newType}
+                  maxLength={DOCUMENT_TYPE_MAX}
+                  disabled={busy}
+                  onChange={(e) => setNewType(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void createType();
+                    }
+                    if (e.key === "Escape") setAddingType(false);
+                  }}
+                  placeholder="New document type"
+                  className="h-9 flex-1 rounded-md border px-2.5 text-sm"
+                />
+                <button
+                  type="button"
+                  onClick={() => void createType()}
+                  disabled={busy}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-accent px-3 text-sm font-semibold text-accent-foreground shadow transition hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : "Add"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddingType(false);
+                    setNewType("");
+                  }}
+                  disabled={busy}
+                  className="inline-flex h-9 items-center rounded-lg border border-border bg-surface px-3 text-sm font-semibold text-foreground transition hover:bg-muted disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setAddingType(true)}
+                className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline disabled:opacity-50"
+              >
+                <Plus className="h-3 w-3" /> Add a new type
+              </button>
+            )}
           </div>
 
           <div>
