@@ -24,10 +24,14 @@ export interface PlanItemForEmail {
   due_date: Date | null;
 }
 
-const CELL =
-  'padding:8px 0; font-family:Arial,Helvetica,sans-serif; font-size:14px; line-height:20px; color:#2A2233; border-bottom:1px solid #EFE8F6;';
-const HEAD =
-  'padding:6px 0; font-family:Arial,Helvetica,sans-serif; font-size:12px; letter-spacing:0.04em; text-transform:uppercase; color:#6E5F80; border-bottom:1px solid #E7DEF1;';
+/**
+ * These fragments are injected into the payment-plan template, so they carry that template's
+ * design tokens (2026 design system) rather than a style of their own — otherwise the one
+ * email arrives half in the new look and half in the old.
+ */
+const FONT = "Geist,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
+const CELL = `padding:11px 0; font-family:${FONT}; font-size:13px; line-height:20px; color:#1A0B2E; border-bottom:1px solid #ECE6F3;`;
+const HEAD = `padding:8px 0; font-family:${FONT}; font-size:11px; font-weight:800; letter-spacing:1.4px; text-transform:uppercase; color:#6B6478; border-bottom:1px solid #ECE6F3;`;
 
 function dueLabel(d: Date | null): string {
   if (!d) return '—';
@@ -72,13 +76,13 @@ export function buildPlanHtml(plan: PlanForEmail, items: readonly PlanItemForEma
       `</table>`;
   }
   const payNow =
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:14px; background-color:#FBF6E6; border-radius:6px;">` +
-    `<tr><td style="padding:12px 16px; font-family:Arial,Helvetica,sans-serif; font-size:15px; color:#2A2233;">Amount to pay now</td>` +
-    `<td align="right" style="padding:12px 16px; font-family:Georgia,'Times New Roman',serif; font-size:20px; font-weight:bold; color:#2E1747;">${escapeHtml(
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:16px; background:#F7F0FE; border:1px solid #E6D3FB; border-radius:16px;">` +
+    `<tr><td style="padding:16px 20px; font-family:${FONT}; font-size:13px; font-weight:700; color:#6B6478;">Amount to pay now</td>` +
+    `<td align="right" style="padding:16px 20px; font-family:${FONT}; font-size:22px; font-weight:800; letter-spacing:-0.4px; color:#470080;">${escapeHtml(
       formatInr(plan.amount_now),
     )}</td></tr></table>`;
   return (
-    `<p style="margin:16px 0 8px 0; font-family:Georgia,'Times New Roman',serif; font-size:18px; color:#2E1747;">Your payment plan</p>` +
+    `<p style="margin:0 0 10px 0; font-family:${FONT}; font-size:11px; font-weight:800; letter-spacing:1.4px; text-transform:uppercase; color:#6B6478;">Your payment plan</p>` +
     body +
     payNow
   );
@@ -91,15 +95,15 @@ export function buildPlanHtml(plan: PlanForEmail, items: readonly PlanItemForEma
 export function buildUpiHtml(upiId: string | null, qrUrl: string | null): string {
   if (!upiId && !qrUrl) return '';
   const id = upiId
-    ? `<p style="margin:0 0 10px 0; font-family:Arial,Helvetica,sans-serif; font-size:14px; line-height:22px; color:#2A2233;">Pay by UPI to <strong style="font-size:16px;">${escapeHtml(
+    ? `<p style="margin:0 0 12px 0; font-family:${FONT}; font-size:14px; line-height:22px; color:#1A0B2E;">Pay by UPI to <strong style="font-size:16px; color:#470080;">${escapeHtml(
         upiId,
       )}</strong></p>`
     : '';
   const qr = qrUrl
-    ? `<img src="${escapeHtml(qrUrl)}" width="180" height="180" alt="UPI QR code" style="display:block; width:180px; height:180px; border:1px solid #E7DEF1; border-radius:6px;">`
+    ? `<img src="${escapeHtml(qrUrl)}" width="180" height="180" alt="UPI QR code" style="display:block; width:180px; height:180px; border:1px solid #ECE6F3; border-radius:12px;">`
     : '';
   return (
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:16px; background-color:#F8F4FC; border-left:3px solid #C9A227; border-radius:6px;">` +
-    `<tr><td style="padding:16px 20px;"><p style="margin:0 0 10px 0; font-family:Georgia,'Times New Roman',serif; font-size:17px; color:#2E1747;">How to pay</p>${id}${qr}</td></tr></table>`
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:20px; background:#FFFFFF; border:1px solid #ECE6F3; border-radius:16px;">` +
+    `<tr><td style="padding:16px 20px;"><p style="margin:0 0 10px 0; font-family:${FONT}; font-size:11px; font-weight:800; letter-spacing:1.4px; text-transform:uppercase; color:#6B6478;">How to pay</p>${id}${qr}</td></tr></table>`
   );
 }

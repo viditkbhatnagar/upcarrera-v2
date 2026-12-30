@@ -66,6 +66,9 @@ function isRawUrlKey(key: string): boolean {
  * caller passes explicitly wins.
  */
 function brandDefaults(): Record<string, string> {
+  const assetBase = (
+    process.env.MAIL_ASSET_BASE_URL ?? 'https://admin.upcarrera.com/brand/email'
+  ).replace(/\/+$/, '');
   return {
     organization_name: process.env.MAIL_ORG_NAME ?? 'Upcarrera',
     logo_url: process.env.MAIL_LOGO_URL ?? 'https://admin.upcarrera.com/brand/logo-email.png',
@@ -74,6 +77,19 @@ function brandDefaults(): Record<string, string> {
     support_hours: process.env.MAIL_SUPPORT_HOURS ?? 'Mon–Sat, 9:30am–6:30pm IST',
     finance_email: process.env.MAIL_FINANCE_EMAIL ?? 'accounts@upcarrera.com',
     year: String(new Date().getFullYear()),
+
+    // Brand furniture for the 2026 template design (decorative art, site link, socials).
+    // These live here rather than in each template so one product can be re-pointed without
+    // touching 15 files — and, because every key in this map is always present, a template may
+    // use them freely without any risk of the "missing values" throw.
+    asset_base_url: assetBase,
+    site_url: process.env.MAIL_SITE_URL ?? 'https://upcarrera.com',
+    site_label: process.env.MAIL_SITE_LABEL ?? 'upcarrera.com',
+    tagline: process.env.MAIL_TAGLINE ?? 'Your Future, Our Mission.',
+    facebook_url: process.env.MAIL_FACEBOOK_URL ?? 'https://www.facebook.com/upcarrera',
+    instagram_url: process.env.MAIL_INSTAGRAM_URL ?? 'https://www.instagram.com/upcarrera/',
+    linkedin_url: process.env.MAIL_LINKEDIN_URL ?? 'https://www.linkedin.com/company/upcarrera',
+    youtube_url: process.env.MAIL_YOUTUBE_URL ?? 'https://www.youtube.com/@upcarrera',
   };
 }
 
