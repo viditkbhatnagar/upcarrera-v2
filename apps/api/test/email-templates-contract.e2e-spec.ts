@@ -254,6 +254,29 @@ describe('Email template contract', () => {
     }
   });
 
+  it.each(keys)('%s points contact details at tel: or mailto:, never an action link', (key) => {
+    const raw = readFileSync(join(TEMPLATE_DIR, `${key}.html`), 'utf8');
+
+    // Naji's designs ship every button as href="#", so the conversion replaced
+    // them -- and a blanket replace pointed the counsellor's "WhatsApp <number>"
+    // button at {{receipt_link}} / {{magic_link}}. On application-magic-link that
+    // handed out a personal sign-in link from a button captioned as a phone
+    // number, in an email that tells the reader not to share that link.
+    //
+    // Rule: if an anchor's visible text is a phone number or an address, its href
+    // must be tel: or mailto:.
+    const offenders: string[] = [];
+    for (const m of raw.matchAll(/<a\b[^>]*href="([^"]*)"[^>]*>(.*?)<\/a>/gs)) {
+      const [, href, inner] = m;
+      const text = inner.replace(/<[^>]+>/g, '');
+      const isContact = /\{\{\s*(counsellor_phone|counsellor_email|support_email|finance_email)\s*\}\}/.test(text);
+      if (!isContact) continue;
+      if (!/^(tel:|mailto:)/.test(href)) offenders.push(`${text.trim()} -> ${href}`);
+    }
+
+    expect({ key, offenders }).toEqual({ key, offenders: [] });
+  });
+
   it('escapes a hostile value rather than rendering it as markup', () => {
     const { html } = svc.render('password-reset-otp', {
       ...CALLER_VARS['password-reset-otp'],
