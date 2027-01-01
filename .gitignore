@@ -34,3 +34,6 @@ graphify-out/
 # Source archives dropped in for import (templates etc.) — the extracted,
 # reviewed files are committed instead.
 *.rar
+
+# Test-site (staging) local copies of test logins etc. Never commit.
+deploy/staging/*.local.*
