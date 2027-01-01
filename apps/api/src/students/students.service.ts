@@ -1528,6 +1528,15 @@ export class StudentsService {
         skip,
         take: limit,
         orderBy: { application_id: 'desc' },
+        // The list never shows a date of birth (ApplicationListRow has no such
+        // field) but without `omit` Prisma selects every scalar -- and legacy rows
+        // carry zero dates ('0000-00-00', '1995-00-00') that MariaDB stores happily
+        // and Prisma REFUSES to deserialize. One such row threw "Value out of range
+        // ... day or month set to zero" and 500'd the ENTIRE page for every user
+        // whose filter reached it (29 Dec 2026; sql_mode here has no NO_ZERO_DATE,
+        // so the legacy LMS can write another at any time). Not reading the column
+        // keeps one rotten legacy date from taking down the whole list.
+        omit: { dob: true },
       }),
       this.prisma.applications.count({ where }),
       // Computed over the filtered set minus pagination AND minus the stage
@@ -1576,6 +1585,10 @@ export class StudentsService {
       },
       orderBy: { application_id: 'desc' },
       take: 5,
+      // Same legacy zero-date hazard as listApplications: a duplicate match on a
+      // rotten row would 500 the Add Lead duplicate check. The matches never show a
+      // date of birth.
+      omit: { dob: true },
     });
 
     const decorated = await this.decorateApplications(rows);
